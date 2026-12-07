@@ -1,0 +1,2160 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>VozLector — Lector en Voz Alta para PDF, EPUB y Texto</title>
+
+  <!-- Metadatos PWA para que Android e iOS la instalen y abran como app nativa sin barra de navegador -->
+  <meta name="application-name" content="VozLector" />
+  <meta name="apple-mobile-web-app-title" content="VozLector" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="theme-color" content="#0f172a" />
+  <link id="dynamicManifestLink" rel="manifest" />
+  <link id="appleTouchIconLink" rel="apple-touch-icon" sizes="180x180" />
+  <link id="faviconLink" rel="icon" type="image/png" />
+
+  <!-- Fuente Inter para lectura cómoda y clara en pantallas móviles -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+
+  <!-- Tailwind CSS vía CDN -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'system-ui', '-apple-system', 'BlinkMacSystemFont', 'sans-serif'],
+          },
+          colors: {
+            canvas: '#0f172a',
+            surface: '#1e293b',
+            surfaceHover: '#334155',
+            accent: '#38bdf8',
+            accentDark: '#0284c7',
+          },
+        },
+      },
+    };
+  </script>
+
+  <!-- PDF.js vía CDN para extracción de texto en archivos .pdf -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+
+  <!-- JSZip vía CDN para descomprimir archivos .epub y extraer contenido XHTML/HTML/OPF -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+
+  <style>
+    body {
+      background-color: #0f172a;
+      color: #f8fafc;
+      overflow-x: hidden;
+      padding-top: env(safe-area-inset-top);
+    }
+
+    .paragraph-active {
+      background-color: rgba(56, 189, 248, 0.16);
+      border-left: 4px solid #38bdf8;
+      color: #ffffff;
+    }
+
+    input[type="range"] {
+      accent-color: #38bdf8;
+    }
+
+    #seekScrubber {
+      -webkit-appearance: none;
+      appearance: none;
+      height: 10px;
+      border-radius: 9999px;
+      background: linear-gradient(to right, #38bdf8 0%, #38bdf8 0%, #1e293b 0%, #1e293b 100%);
+      outline: none;
+      touch-action: pan-x;
+    }
+
+    #seekScrubber::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 24px;
+      height: 24px;
+      border-radius: 9999px;
+      background: #38bdf8;
+      border: 3px solid #0f172a;
+      box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.45);
+      cursor: pointer;
+    }
+
+    #seekScrubber::-moz-range-thumb {
+      width: 24px;
+      height: 24px;
+      border-radius: 9999px;
+      background: #38bdf8;
+      border: 3px solid #0f172a;
+      box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.45);
+      cursor: pointer;
+    }
+
+    .reader-paragraph {
+      touch-action: manipulation;
+    }
+
+    #dockDrawer {
+      transition: max-height 0.25s ease, opacity 0.2s ease;
+    }
+
+    .safe-bottom-dock {
+      padding-bottom: calc(0.65rem + env(safe-area-inset-bottom));
+    }
+  </style>
+</head>
+<body class="min-h-screen bg-slate-950 text-slate-100 font-sans antialiased selection:bg-sky-500/30 selection:text-sky-200">
+
+  <div class="mx-auto flex min-h-screen max-w-4xl flex-col px-3 pt-4 pb-64 sm:px-6 sm:pt-6 sm:pb-60">
+
+    <!-- Encabezado superior compacto -->
+    <header class="mb-4 rounded-2xl border border-slate-800 bg-slate-900/90 p-3.5 shadow-lg backdrop-blur sm:p-4">
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <div class="min-w-0 flex-1">
+          <div class="flex items-center gap-2">
+            <span class="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-sky-500/15 text-sky-400">
+              <svg class="h-4 w-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M11 5L6 9H2v6h4l5 4V5z" />
+                <path stroke-linecap="round" stroke-linejoin="round" d="M15.54 8.46a5 5 0 010 7.07M19.07 4.93a10 10 0 010 14.14" />
+              </svg>
+            </span>
+            <h1 class="truncate text-base font-bold tracking-tight text-white sm:text-xl">VozLector Móvil</h1>
+          </div>
+          <p id="docTitleLabel" class="mt-1 truncate text-xs font-medium text-sky-300 sm:text-sm">
+            Cargando demo...
+          </p>
+        </div>
+
+        <div class="flex shrink-0 items-center gap-2">
+          <button
+            id="installAppBtn"
+            type="button"
+            class="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl border border-emerald-500/40 bg-emerald-500/15 px-3 py-2 text-xs font-semibold text-emerald-300 transition hover:bg-emerald-500/25 active:scale-[0.99] sm:text-sm"
+            title="Instalar en la pantalla de inicio como app"
+          >
+            <svg class="h-4 w-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M4 16v2a2 2 0 002 2h12a2 2 0 002-2v-2M7 10l5 5 5-5M12 15V3" />
+            </svg>
+            <span>Instalar App</span>
+          </button>
+
+          <button
+            id="toggleSourceBtn"
+            type="button"
+            class="inline-flex min-h-[42px] items-center gap-2 rounded-xl border border-slate-700 bg-slate-800 px-3.5 py-2 text-xs font-semibold text-slate-100 transition hover:bg-slate-700 active:scale-[0.99] sm:text-sm"
+          >
+            <svg class="h-4 w-4 text-sky-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M12 4v16m8-8H4" />
+            </svg>
+            <span>Cargar / Texto</span>
+          </button>
+        </div>
+      </div>
+
+      <div
+        id="statusBanner"
+        role="status"
+        class="mt-3 hidden rounded-xl border border-sky-500/30 bg-sky-500/10 px-3.5 py-2.5 text-xs leading-relaxed text-sky-100 sm:text-sm"
+      ></div>
+    </header>
+
+    <!-- Modal guía rápida para instalar como ícono de App (iPhone / iPad y Android) -->
+    <div
+      id="installModal"
+      class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-950/80 p-4 backdrop-blur-sm"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="installModalTitle"
+    >
+      <div class="max-h-[85vh] w-full max-w-md overflow-y-auto rounded-2xl border border-slate-700 bg-slate-900 p-5 shadow-2xl">
+        <div class="flex items-start justify-between gap-3">
+          <div class="flex items-center gap-3">
+            <div class="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-sky-400 to-blue-600 text-slate-950 shadow-lg">
+              <svg class="h-6 w-6" fill="none" stroke="currentColor" stroke-width="2.4" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M11 5L6 9H2v6h4l5 4V5z" />
+                <path stroke-linecap="round" stroke-linejoin="round" d="M15.54 8.46a5 5 0 010 7.07M19.07 4.93a10 10 0 010 14.14" />
+              </svg>
+            </div>
+            <div>
+              <h2 id="installModalTitle" class="text-base font-bold text-white">Instalar VozLector en tu cel</h2>
+              <p class="text-xs text-slate-400">Tendrá su propio ícono y abrirá en pantalla completa.</p>
+            </div>
+          </div>
+          <button
+            id="closeInstallModalBtn"
+            type="button"
+            class="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white"
+            aria-label="Cerrar"
+          >
+            ✕
+          </button>
+        </div>
+
+        <div id="nativeInstallSection" class="mt-4 hidden">
+          <button
+            id="triggerNativeInstallBtn"
+            type="button"
+            class="w-full rounded-xl bg-emerald-500 px-4 py-3 text-sm font-bold text-slate-950 shadow-lg shadow-emerald-500/20 transition hover:bg-emerald-400"
+          >
+            Instalar ahora en el teléfono
+          </button>
+        </div>
+
+        <div class="mt-4 space-y-3 rounded-xl border border-slate-800 bg-slate-950/80 p-3.5 text-xs leading-relaxed text-slate-300">
+          <div>
+            <p class="font-semibold text-sky-300">En iPhone / iPad (Safari):</p>
+            <ol class="mt-1 list-decimal space-y-1 pl-4">
+              <li>Abre esta página directamente en <strong>Safari</strong> (en iOS solo Safari permite crear íconos de pantalla completa).</li>
+              <li>Toca el botón <strong>Compartir</strong> (cuadro con flecha hacia arriba) en la barra inferior o superior.</li>
+              <li>Desliza hacia abajo y toca <strong>"Agregar a inicio"</strong> (<em>Add to Home Screen</em>).</li>
+              <li>Toca <strong>Agregar</strong> arriba a la derecha: aparecerá el ícono <strong>VozLector</strong> en tu pantalla de inicio.</li>
+            </ol>
+          </div>
+
+          <div class="border-t border-slate-800 pt-2.5">
+            <p class="font-semibold text-emerald-300">En Android (Google Chrome):</p>
+            <ol class="mt-1 list-decimal space-y-1 pl-4">
+              <li>Abre la página en <strong>Google Chrome</strong> (si estás en un chat, toca <strong>⋮</strong> &gt; <strong>"Abrir en Chrome"</strong>).</li>
+              <li>Toca los <strong>3 puntos (⋮)</strong> y selecciona <strong>"Agregar a la pantalla principal"</strong> o <strong>"Instalar aplicación"</strong>.</li>
+            </ol>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Panel de carga de archivos (PDF / EPUB) y pegado de texto / demo -->
+    <section
+      id="sourcePanel"
+      class="mb-4 rounded-2xl border border-slate-800 bg-slate-900 p-4 shadow-lg"
+    >
+      <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+        <label
+          for="pdfFileInput"
+          class="flex min-h-[72px] cursor-pointer flex-col justify-center rounded-xl border border-dashed border-slate-700 bg-slate-950/60 p-3.5 transition hover:border-sky-400 hover:bg-slate-900"
+        >
+          <div class="flex items-center gap-2.5">
+            <span class="rounded-lg bg-rose-500/15 px-2 py-1 text-xs font-bold text-rose-300">PDF</span>
+            <span class="text-sm font-semibold text-white">Subir archivo .pdf</span>
+          </div>
+          <span class="mt-1 text-xs text-slate-400">Extrae texto página por página en tu dispositivo.</span>
+          <input id="pdfFileInput" type="file" accept=".pdf,application/pdf" class="sr-only" />
+        </label>
+
+        <label
+          for="epubFileInput"
+          class="flex min-h-[72px] cursor-pointer flex-col justify-center rounded-xl border border-dashed border-slate-700 bg-slate-950/60 p-3.5 transition hover:border-sky-400 hover:bg-slate-900"
+        >
+          <div class="flex items-center gap-2.5">
+            <span class="rounded-lg bg-emerald-500/15 px-2 py-1 text-xs font-bold text-emerald-300">EPUB</span>
+            <span class="text-sm font-semibold text-white">Subir libro .epub</span>
+          </div>
+          <span class="mt-1 text-xs text-slate-400">Lee capítulos y párrafos de libros electrónicos.</span>
+          <input id="epubFileInput" type="file" accept=".epub,application/epub+zip" class="sr-only" />
+        </label>
+      </div>
+
+      <div class="mt-4 border-t border-slate-800 pt-4">
+        <div class="mb-2 flex flex-wrap items-center justify-between gap-2">
+          <label for="pasteTextArea" class="text-xs font-semibold uppercase tracking-wider text-slate-400">
+            Pegar texto o probar demo rápida
+          </label>
+          <div class="flex flex-wrap gap-2">
+            <button
+              id="loadDemoEsBtn"
+              type="button"
+              class="min-h-[38px] rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 transition hover:bg-slate-700"
+            >
+              Demo Español
+            </button>
+            <button
+              id="loadDemoEnBtn"
+              type="button"
+              class="min-h-[38px] rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 transition hover:bg-slate-700"
+            >
+              Demo English
+            </button>
+          </div>
+        </div>
+
+        <textarea
+          id="pasteTextArea"
+          rows="4"
+          placeholder="Pega aquí cualquier artículo, apunte o texto en español o inglés..."
+          class="w-full rounded-xl border border-slate-700 bg-slate-950 p-3 text-sm leading-relaxed text-slate-100 placeholder-slate-500 focus:border-sky-400 focus:outline-none"
+        ></textarea>
+
+        <div class="mt-2.5 flex flex-wrap items-center justify-between gap-2">
+          <input
+            id="customTitleInput"
+            type="text"
+            placeholder="Título del texto (opcional)"
+            class="min-h-[42px] flex-1 rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 placeholder-slate-500 focus:border-sky-400 focus:outline-none"
+          />
+          <button
+            id="loadPastedTextBtn"
+            type="button"
+            class="min-h-[42px] rounded-xl bg-sky-500 px-4 py-2 text-sm font-semibold text-slate-950 transition hover:bg-sky-400 active:scale-[0.99]"
+          >
+            Leer texto pegado
+          </button>
+        </div>
+      </div>
+
+      <div class="mt-4 rounded-xl border border-amber-500/25 bg-amber-500/10 p-3 text-xs leading-relaxed text-amber-200">
+        <strong class="font-semibold text-amber-300">Nota para iPhone / iPad y Android:</strong>
+        En iPhone asegúrate de quitar el botón lateral de <strong>Silencio</strong> para escuchar el audio web. Si un PDF está escaneado (solo imágenes), pega el texto arriba. Las <strong>Voces Naturales IA</strong> permiten seguir escuchando con la pantalla bloqueada.
+      </div>
+    </section>
+
+    <!-- Área principal de lectura con párrafos interactivos -->
+    <main class="flex-1 rounded-2xl border border-slate-800 bg-slate-900/80 p-4 shadow-lg sm:p-6">
+      <div class="mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-3">
+        <h2 class="text-sm font-semibold text-slate-200">
+          Contenido del documento
+        </h2>
+        <div class="flex items-center gap-2">
+          <button
+            id="fontDecreaseBtn"
+            type="button"
+            class="min-h-[34px] rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1 text-xs font-bold text-slate-100 transition hover:bg-slate-700"
+            aria-label="Reducir tamaño de letra"
+          >
+            A-
+          </button>
+          <span id="fontSizeLabel" class="min-w-[38px] text-center text-xs font-semibold tabular-nums text-slate-300">
+            18px
+          </span>
+          <button
+            id="fontIncreaseBtn"
+            type="button"
+            class="min-h-[34px] rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1 text-xs font-bold text-slate-100 transition hover:bg-slate-700"
+            aria-label="Aumentar tamaño de letra"
+          >
+            A+
+          </button>
+        </div>
+      </div>
+
+      <div
+        id="readerContainer"
+        class="space-y-3 leading-relaxed text-slate-200"
+        style="font-size: 18px;"
+      ></div>
+    </main>
+
+    <footer class="mt-5 text-center text-xs text-slate-500">
+      VozLector · Compatible con iPhone, iPad y Android.
+    </footer>
+  </div>
+
+  <!-- ======================================================================= -->
+  <!-- DOCK INFERIOR FIJO: BARRA DE AVANCE, REPRODUCCIÓN Y AJUSTES EN VIVO     -->
+  <!-- ======================================================================= -->
+  <section
+    aria-label="Panel flotante de control de lectura"
+    class="safe-bottom-dock fixed inset-x-0 bottom-0 z-40 border-t border-slate-700/90 bg-slate-900/95 shadow-[0_-10px_30px_rgba(0,0,0,0.65)] backdrop-blur-md"
+  >
+    <div class="mx-auto max-w-4xl px-3 pt-2.5 sm:px-6 sm:pt-3">
+
+      <!-- Vista previa en tiempo real al arrastrar la barra de avance -->
+      <div
+        id="seekPreviewBox"
+        class="mb-2 hidden rounded-lg border border-sky-500/40 bg-slate-950/95 px-3 py-1.5 text-xs text-sky-100 shadow-lg"
+      >
+        <div class="flex items-center justify-between font-semibold text-sky-300">
+          <span id="seekPreviewMeta">0% • Párrafo 1 / 1</span>
+          <span class="text-[11px] font-normal text-sky-200/80">Suelta para ir aquí</span>
+        </div>
+        <p id="seekPreviewSnippet" class="mt-0.5 line-clamp-1 text-slate-200"></p>
+      </div>
+
+      <!-- Fila 1: Barra de avance / ubicación siempre a la mano -->
+      <div class="mb-2">
+        <div class="mb-1 flex items-center justify-between text-[11px] sm:text-xs">
+          <span id="progressTextLabel" class="font-semibold tabular-nums text-sky-300">
+            0% · Párrafo 0/0
+          </span>
+          <div class="flex items-center gap-1.5">
+            <button id="jumpStartBtn" type="button" class="rounded bg-slate-800 px-2 py-0.5 text-[11px] font-medium text-slate-300 hover:bg-slate-700">Inicio</button>
+            <button id="jumpBack5Btn" type="button" class="rounded bg-slate-800 px-2 py-0.5 text-[11px] font-medium text-slate-300 hover:bg-slate-700">-5</button>
+            <button id="jumpForward5Btn" type="button" class="rounded bg-slate-800 px-2 py-0.5 text-[11px] font-medium text-slate-300 hover:bg-slate-700">+5</button>
+            <button id="jumpEndBtn" type="button" class="rounded bg-slate-800 px-2 py-0.5 text-[11px] font-medium text-slate-300 hover:bg-slate-700">Final</button>
+          </div>
+        </div>
+        <label for="seekScrubber" class="sr-only">Ubicación en el texto</label>
+        <input
+          id="seekScrubber"
+          type="range"
+          min="0"
+          max="0"
+          step="1"
+          value="0"
+          class="w-full cursor-pointer"
+        />
+      </div>
+
+      <!-- Fila 2: Controles principales de reproducción + botón rápido de velocidad y ajustes -->
+      <div class="flex items-center justify-between gap-1.5 sm:gap-2.5">
+        <button
+          id="prevBtn"
+          type="button"
+          class="inline-flex min-h-[44px] items-center justify-center rounded-xl border border-slate-700 bg-slate-800 px-2.5 py-2 text-xs font-semibold text-slate-100 transition hover:bg-slate-700 active:scale-[0.98] sm:px-3.5"
+          title="Párrafo anterior"
+          aria-label="Párrafo anterior"
+        >
+          <svg class="h-4 w-4" fill="none" stroke="currentColor" stroke-width="2.3" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M15 19l-7-7 7-7" />
+          </svg>
+        </button>
+
+        <button
+          id="playBtn"
+          type="button"
+          class="inline-flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-xl bg-sky-500 px-3 py-2 text-xs font-bold text-slate-950 shadow-md shadow-sky-500/20 transition hover:bg-sky-400 active:scale-[0.98] sm:text-sm"
+        >
+          <svg class="h-4 w-4" fill="currentColor" viewBox="0 0 24 24">
+            <path d="M8 5v14l11-7z" />
+          </svg>
+          <span>Leer</span>
+        </button>
+
+        <button
+          id="pauseResumeBtn"
+          type="button"
+          class="inline-flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800 px-3 py-2 text-xs font-semibold text-amber-300 transition hover:bg-slate-700 active:scale-[0.98] sm:text-sm"
+        >
+          <svg id="pauseIcon" class="h-4 w-4" fill="currentColor" viewBox="0 0 24 24">
+            <path d="M6 5h4v14H6zm8 0h4v14h-4z" />
+          </svg>
+          <span id="pauseResumeText">Pausar</span>
+        </button>
+
+        <button
+          id="stopBtn"
+          type="button"
+          class="inline-flex min-h-[44px] items-center justify-center rounded-xl border border-rose-500/30 bg-rose-500/10 px-2.5 py-2 text-xs font-semibold text-rose-200 transition hover:bg-rose-500/20 active:scale-[0.98] sm:px-3"
+          title="Detener"
+          aria-label="Detener"
+        >
+          <svg class="h-4 w-4" fill="currentColor" viewBox="0 0 24 24">
+            <rect x="6" y="6" width="12" height="12" rx="1.5" />
+          </svg>
+        </button>
+
+        <button
+          id="nextBtn"
+          type="button"
+          class="inline-flex min-h-[44px] items-center justify-center rounded-xl border border-slate-700 bg-slate-800 px-2.5 py-2 text-xs font-semibold text-slate-100 transition hover:bg-slate-700 active:scale-[0.98] sm:px-3.5"
+          title="Siguiente párrafo"
+          aria-label="Siguiente párrafo"
+        >
+          <svg class="h-4 w-4" fill="none" stroke="currentColor" stroke-width="2.3" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7" />
+          </svg>
+        </button>
+
+        <button
+          id="quickRateCycleBtn"
+          type="button"
+          class="inline-flex min-h-[44px] min-w-[54px] items-center justify-center rounded-xl border border-sky-500/40 bg-sky-500/15 px-2 py-2 text-xs font-bold tabular-nums text-sky-300 transition hover:bg-sky-500/25 active:scale-[0.98]"
+          title="Cambiar velocidad rápidamente"
+        >
+          1.0x
+        </button>
+
+        <button
+          id="toggleDockSettingsBtn"
+          type="button"
+          aria-expanded="false"
+          class="inline-flex min-h-[44px] items-center justify-center gap-1 rounded-xl border border-slate-600 bg-slate-800 px-2.5 py-2 text-xs font-semibold text-white transition hover:bg-slate-700 active:scale-[0.98]"
+          title="Voz, velocidad, volumen y tono"
+        >
+          <svg class="h-4 w-4 text-sky-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M12 6V4m0 2a2 2 0 100 4m0-4a2 2 0 110 4m-6 8a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4m6 6v10m6-2a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4" />
+          </svg>
+          <span class="hidden sm:inline">Voz y Audio</span>
+        </button>
+      </div>
+
+      <!-- Cajón desplegable de Voz, Velocidad, Volumen y Tono -->
+      <div
+        id="dockDrawer"
+        class="mt-2.5 hidden max-h-[55vh] overflow-y-auto rounded-xl border border-slate-800 bg-slate-950/95 p-3 shadow-inner"
+      >
+        <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <div>
+            <label for="languageSelect" class="mb-1 block text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+              Idioma / Acento
+            </label>
+            <select
+              id="languageSelect"
+              class="min-h-[40px] w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs font-medium text-white focus:border-sky-400 focus:outline-none sm:text-sm"
+            >
+              <option value="es-latam">Español Latino / Neutro (sin España)</option>
+              <option value="es-all">Español (Todas las regiones)</option>
+              <option value="en">English (US / UK / Neutral)</option>
+            </select>
+          </div>
+
+          <div>
+            <label for="voiceSelect" class="mb-1 block text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+              Tipo de Voz (Natural IA y Sistema)
+            </label>
+            <select
+              id="voiceSelect"
+              class="min-h-[40px] w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs font-medium text-white focus:border-sky-400 focus:outline-none sm:text-sm"
+            >
+              <option value="">Cargando voces...</option>
+            </select>
+          </div>
+        </div>
+
+        <!-- Velocidad en vivo -->
+        <div class="mt-3 border-t border-slate-800 pt-2.5">
+          <div class="flex items-center justify-between">
+            <label for="rateSlider" class="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+              Velocidad
+            </label>
+            <span id="rateValueLabel" class="rounded bg-sky-500/15 px-2 py-0.5 text-xs font-bold tabular-nums text-sky-300">
+              1.0x
+            </span>
+          </div>
+          <input
+            id="rateSlider"
+            type="range"
+            min="0.5"
+            max="2.5"
+            step="0.1"
+            value="1.0"
+            class="mt-1.5 h-2.5 w-full cursor-pointer rounded-lg bg-slate-800"
+          />
+          <div class="mt-2 flex gap-1.5">
+            <button type="button" data-rate="0.8" class="rate-preset min-h-[34px] flex-1 rounded-lg border border-slate-700 bg-slate-800 text-xs font-semibold text-slate-200">0.8x</button>
+            <button type="button" data-rate="1.0" class="rate-preset min-h-[34px] flex-1 rounded-lg border border-sky-400 bg-sky-500/20 text-xs font-semibold text-sky-200">1.0x</button>
+            <button type="button" data-rate="1.25" class="rate-preset min-h-[34px] flex-1 rounded-lg border border-slate-700 bg-slate-800 text-xs font-semibold text-slate-200">1.25x</button>
+            <button type="button" data-rate="1.5" class="rate-preset min-h-[34px] flex-1 rounded-lg border border-slate-700 bg-slate-800 text-xs font-semibold text-slate-200">1.5x</button>
+            <button type="button" data-rate="2.0" class="rate-preset min-h-[34px] flex-1 rounded-lg border border-slate-700 bg-slate-800 text-xs font-semibold text-slate-200">2.0x</button>
+          </div>
+        </div>
+
+        <!-- Volumen y Tono en vivo -->
+        <div class="mt-3 grid grid-cols-2 gap-3 border-t border-slate-800 pt-2.5">
+          <div>
+            <div class="flex items-center justify-between text-[11px]">
+              <label for="volumeSlider" class="font-semibold uppercase tracking-wider text-slate-400">Volumen</label>
+              <span id="volumeValueLabel" class="font-semibold tabular-nums text-slate-200">100%</span>
+            </div>
+            <input
+              id="volumeSlider"
+              type="range"
+              min="0.1"
+              max="1.0"
+              step="0.1"
+              value="1.0"
+              class="mt-1.5 h-2.5 w-full cursor-pointer rounded-lg bg-slate-800"
+            />
+          </div>
+
+          <div>
+            <div class="flex items-center justify-between text-[11px]">
+              <label for="pitchSlider" class="font-semibold uppercase tracking-wider text-slate-400">Tono</label>
+              <span id="pitchValueLabel" class="font-semibold tabular-nums text-slate-200">1.0</span>
+            </div>
+            <input
+              id="pitchSlider"
+              type="range"
+              min="0.6"
+              max="1.5"
+              step="0.1"
+              value="1.0"
+              class="mt-1.5 h-2.5 w-full cursor-pointer rounded-lg bg-slate-800"
+            />
+          </div>
+        </div>
+      </div>
+
+    </div>
+  </section>
+
+  <script>
+    (function () {
+      'use strict';
+
+      // =========================================================================
+      // 1. CONFIGURACIÓN DE LIBRERÍAS EXTERNAS Y CLAVES DE PERSISTENCIA LOCAL
+      // =========================================================================
+      const STORAGE_KEYS = {
+        SETTINGS: 'vozlector_settings_v2',
+        POSITIONS: 'vozlector_positions_v1',
+      };
+
+      const IS_APPLE_DEVICE =
+        /iPad|iPhone|iPod/.test(navigator.userAgent) ||
+        (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+
+      if (window.pdfjsLib) {
+        window.pdfjsLib.GlobalWorkerOptions.workerSrc =
+          'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+      }
+
+      const AI_NATURAL_VOICES = [
+        {
+          id: 'ai:Aoede',
+          voiceName: 'Aoede',
+          label: '✨ Natural IA — Sofía (Femenina, cálida y fluida)',
+          langGroup: 'both',
+        },
+        {
+          id: 'ai:Sulafat',
+          voiceName: 'Sulafat',
+          label: '✨ Natural IA — Camila (Femenina, suave y natural)',
+          langGroup: 'both',
+        },
+        {
+          id: 'ai:Charon',
+          voiceName: 'Charon',
+          label: '✨ Natural IA — Mateo (Masculina, clara y expresiva)',
+          langGroup: 'both',
+        },
+        {
+          id: 'ai:Orus',
+          voiceName: 'Orus',
+          label: '✨ Natural IA — Diego (Masculina, serena y profunda)',
+          langGroup: 'both',
+        },
+      ];
+
+      const DEMO_DOCS = {
+        'es-latam': {
+          title: 'Guía rápida en Español — VozLector',
+          text: [
+            'Bienvenido a VozLector, tu lector en voz alta diseñado para escuchar documentos en iPhone, iPad y Android sin distracciones.',
+            'Ahora todos los controles de avance, velocidad, voz, volumen y tono están siempre fijos en la barra inferior para que puedas ajustarlos mientras lees.',
+            'Puedes elegir voces naturales de inteligencia artificial o voces latinoamericanas de tu dispositivo, sin acento castellano.',
+            'Toca cualquier párrafo de este texto para iniciar la lectura desde ese punto exacto. Tu posición se guardará automáticamente.'
+          ].join('\n\n')
+        },
+        en: {
+          title: 'Quick English Demo — VozLector',
+          text: [
+            'Welcome to VozLector, a mobile-friendly text-to-speech reader built for listening to PDFs, EPUB books, and pasted notes on iPhone, iPad, and Android.',
+            'All playback, scrubber, speed, voice, volume, and pitch controls stay docked at the bottom so you can adjust them live as paragraphs scroll.',
+            'Tap any paragraph below to jump straight to that spot and start listening immediately.',
+            'Your preferred settings and reading progress are saved locally in your browser so you can pick up right where you left off.'
+          ].join('\n\n')
+        }
+      };
+
+      // =========================================================================
+      // 2. ESTADO DE LA APLICACIÓN
+      // =========================================================================
+      const state = {
+        docTitle: DEMO_DOCS['es-latam'].title,
+        paragraphs: [],
+        currentIndex: 0,
+        isPlaying: false,
+        isPaused: false,
+        isScrubbing: false,
+        iosAudioUnlocked: false,
+        voices: [],
+        activeAudioEl: null,
+        activeAudioUrl: null,
+        aiAbortController: null,
+        prefetchCache: new Map(),
+        prefetchControllers: new Map(),
+        liveUpdateTimer: null,
+        speechWatchdogTimer: null,
+        wakeLockSentinel: null,
+        settings: {
+          language: 'es-latam',
+          voiceURI: 'ai:Aoede',
+          rate: 1.0,
+          pitch: 1.0,
+          volume: 1.0,
+          fontSize: 18,
+        },
+      };
+
+      // =========================================================================
+      // 3. REFERENCIAS AL DOM
+      // =========================================================================
+      const els = {
+        docTitleLabel: document.getElementById('docTitleLabel'),
+        installAppBtn: document.getElementById('installAppBtn'),
+        installModal: document.getElementById('installModal'),
+        closeInstallModalBtn: document.getElementById('closeInstallModalBtn'),
+        nativeInstallSection: document.getElementById('nativeInstallSection'),
+        triggerNativeInstallBtn: document.getElementById('triggerNativeInstallBtn'),
+        toggleSourceBtn: document.getElementById('toggleSourceBtn'),
+        sourcePanel: document.getElementById('sourcePanel'),
+        statusBanner: document.getElementById('statusBanner'),
+        pdfFileInput: document.getElementById('pdfFileInput'),
+        epubFileInput: document.getElementById('epubFileInput'),
+        loadDemoEsBtn: document.getElementById('loadDemoEsBtn'),
+        loadDemoEnBtn: document.getElementById('loadDemoEnBtn'),
+        pasteTextArea: document.getElementById('pasteTextArea'),
+        customTitleInput: document.getElementById('customTitleInput'),
+        loadPastedTextBtn: document.getElementById('loadPastedTextBtn'),
+        fontDecreaseBtn: document.getElementById('fontDecreaseBtn'),
+        fontIncreaseBtn: document.getElementById('fontIncreaseBtn'),
+        fontSizeLabel: document.getElementById('fontSizeLabel'),
+        readerContainer: document.getElementById('readerContainer'),
+        seekPreviewBox: document.getElementById('seekPreviewBox'),
+        seekPreviewMeta: document.getElementById('seekPreviewMeta'),
+        seekPreviewSnippet: document.getElementById('seekPreviewSnippet'),
+        progressTextLabel: document.getElementById('progressTextLabel'),
+        jumpStartBtn: document.getElementById('jumpStartBtn'),
+        jumpBack5Btn: document.getElementById('jumpBack5Btn'),
+        jumpForward5Btn: document.getElementById('jumpForward5Btn'),
+        jumpEndBtn: document.getElementById('jumpEndBtn'),
+        seekScrubber: document.getElementById('seekScrubber'),
+        prevBtn: document.getElementById('prevBtn'),
+        playBtn: document.getElementById('playBtn'),
+        pauseResumeBtn: document.getElementById('pauseResumeBtn'),
+        pauseIcon: document.getElementById('pauseIcon'),
+        pauseResumeText: document.getElementById('pauseResumeText'),
+        stopBtn: document.getElementById('stopBtn'),
+        nextBtn: document.getElementById('nextBtn'),
+        quickRateCycleBtn: document.getElementById('quickRateCycleBtn'),
+        toggleDockSettingsBtn: document.getElementById('toggleDockSettingsBtn'),
+        dockDrawer: document.getElementById('dockDrawer'),
+        languageSelect: document.getElementById('languageSelect'),
+        voiceSelect: document.getElementById('voiceSelect'),
+        rateSlider: document.getElementById('rateSlider'),
+        rateValueLabel: document.getElementById('rateValueLabel'),
+        volumeSlider: document.getElementById('volumeSlider'),
+        volumeValueLabel: document.getElementById('volumeValueLabel'),
+        pitchSlider: document.getElementById('pitchSlider'),
+        pitchValueLabel: document.getElementById('pitchValueLabel'),
+      };
+
+      // =========================================================================
+      // 4. DESBLOQUEO DE AUDIO EN IOS SAFARI / WEBKIT
+      // =========================================================================
+      function unlockIosAudioAndSpeech() {
+        if (state.iosAudioUnlocked) return;
+        state.iosAudioUnlocked = true;
+
+        try {
+          // Desbloquear canal HTML5 Audio en iOS con un WAV silencioso mínimo
+          const audioEl = getReusableAudioElement();
+          const silentWav =
+            'data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA';
+          audioEl.src = silentWav;
+          const p = audioEl.play();
+          if (p && typeof p.then === 'function') {
+            p.then(() => {
+              audioEl.pause();
+            }).catch(() => {});
+          }
+        } catch (_) {}
+
+        try {
+          // Desbloquear speechSynthesis en iOS Safari con una emisión vacía en el gesto táctil
+          if (isSpeechSupported()) {
+            const warmUtterance = new SpeechSynthesisUtterance('');
+            warmUtterance.volume = 0;
+            window.speechSynthesis.speak(warmUtterance);
+          }
+        } catch (_) {}
+      }
+
+      // =========================================================================
+      // 5. UTILIDADES DE INTERFAZ Y PERSISTENCIA
+      // =========================================================================
+      function showStatus(message, type = 'info') {
+        if (!message) {
+          els.statusBanner.classList.add('hidden');
+          els.statusBanner.textContent = '';
+          return;
+        }
+        els.statusBanner.textContent = message;
+        els.statusBanner.classList.remove(
+          'hidden',
+          'border-sky-500/30', 'bg-sky-500/10', 'text-sky-100',
+          'border-amber-500/40', 'bg-amber-500/15', 'text-amber-100',
+          'border-rose-500/40', 'bg-rose-500/15', 'text-rose-100'
+        );
+
+        if (type === 'warn') {
+          els.statusBanner.classList.add('border-amber-500/40', 'bg-amber-500/15', 'text-amber-100');
+        } else if (type === 'error') {
+          els.statusBanner.classList.add('border-rose-500/40', 'bg-rose-500/15', 'text-rose-100');
+        } else {
+          els.statusBanner.classList.add('border-sky-500/30', 'bg-sky-500/10', 'text-sky-100');
+        }
+      }
+
+      function saveSettings() {
+        try {
+          localStorage.setItem(STORAGE_KEYS.SETTINGS, JSON.stringify(state.settings));
+        } catch (err) {
+          console.warn('No se pudieron guardar las preferencias:', err);
+        }
+      }
+
+      function loadSettings() {
+        try {
+          const raw = localStorage.getItem(STORAGE_KEYS.SETTINGS);
+          if (raw) {
+            const parsed = JSON.parse(raw);
+            state.settings = { ...state.settings, ...parsed };
+            if (state.settings.language === 'es') {
+              state.settings.language = 'es-latam';
+            }
+          }
+        } catch (err) {
+          console.warn('No se pudieron cargar preferencias previas:', err);
+        }
+      }
+
+      function saveDocumentPosition(title, index) {
+        if (!title) return;
+        try {
+          const raw = localStorage.getItem(STORAGE_KEYS.POSITIONS);
+          const map = raw ? JSON.parse(raw) : {};
+          map[title] = index;
+          localStorage.setItem(STORAGE_KEYS.POSITIONS, JSON.stringify(map));
+        } catch (err) {
+          console.warn('No se pudo guardar la posición:', err);
+        }
+      }
+
+      function getSavedDocumentPosition(title) {
+        if (!title) return 0;
+        try {
+          const raw = localStorage.getItem(STORAGE_KEYS.POSITIONS);
+          if (!raw) return 0;
+          const map = JSON.parse(raw);
+          const idx = parseInt(map[title], 10);
+          return Number.isFinite(idx) && idx >= 0 ? idx : 0;
+        } catch (_) {
+          return 0;
+        }
+      }
+
+      // =========================================================================
+      // 6. EXTRACCIÓN DE TEXTO DE PDF, EPUB Y TEXTO PLANO
+      // =========================================================================
+      function splitTextIntoParagraphs(rawText) {
+        const cleaned = (rawText || '')
+          .replace(/\r\n/g, '\n')
+          .replace(/\u00A0/g, ' ')
+          .replace(/[ \t]+/g, ' ')
+          .trim();
+
+        if (!cleaned) return [];
+
+        const rawBlocks = cleaned
+          .split(/\n{2,}/)
+          .map((block) => block.replace(/\n+/g, ' ').trim())
+          .filter(Boolean);
+
+        const result = [];
+        const MAX_CHUNK_LEN = 550;
+
+        for (const block of rawBlocks) {
+          if (block.length <= MAX_CHUNK_LEN) {
+            result.push(block);
+          } else {
+            const sentences = block.match(/[^.!?]+[.!?]+(?:\s|$)|[^.!?]+$/g) || [block];
+            let current = '';
+            for (const sentence of sentences) {
+              const s = sentence.trim();
+              if (!s) continue;
+              if ((current + ' ' + s).trim().length <= MAX_CHUNK_LEN) {
+                current = (current + ' ' + s).trim();
+              } else {
+                if (current) result.push(current);
+                current = s;
+              }
+            }
+            if (current) result.push(current);
+          }
+        }
+
+        return result;
+      }
+
+      async function extractTextFromPdf(file) {
+        if (!window.pdfjsLib) {
+          throw new Error('La librería PDF.js no está disponible.');
+        }
+
+        const arrayBuffer = await file.arrayBuffer();
+        const loadingTask = window.pdfjsLib.getDocument({ data: arrayBuffer });
+        const pdfDoc = await loadingTask.promise;
+
+        const pageTexts = [];
+        for (let pageNum = 1; pageNum <= pdfDoc.numPages; pageNum++) {
+          showStatus(`Extrayendo PDF: página ${pageNum} de ${pdfDoc.numPages}...`, 'info');
+          const page = await pdfDoc.getPage(pageNum);
+          const textContent = await page.getTextContent();
+
+          let lastY = null;
+          let pageStr = '';
+          for (const item of textContent.items) {
+            if (!item.str) continue;
+            const currentY = item.transform ? item.transform[5] : null;
+            if (lastY !== null && currentY !== null && Math.abs(currentY - lastY) > 10) {
+              pageStr += '\n\n';
+            } else if (pageStr && !pageStr.endsWith(' ') && !pageStr.endsWith('\n')) {
+              pageStr += ' ';
+            }
+            pageStr += item.str;
+            lastY = currentY;
+          }
+
+          if (pageStr.trim()) {
+            pageTexts.push(pageStr.trim());
+          }
+        }
+
+        return pageTexts.join('\n\n');
+      }
+
+      async function extractTextFromEpub(file) {
+        if (!window.JSZip) {
+          throw new Error('La librería JSZip no está disponible.');
+        }
+
+        const arrayBuffer = await file.arrayBuffer();
+        const zip = await window.JSZip.loadAsync(arrayBuffer);
+
+        const parser = new DOMParser();
+        let opfPath = null;
+
+        const containerFile = zip.file('META-INF/container.xml');
+        if (containerFile) {
+          const containerXml = await containerFile.async('text');
+          const containerDoc = parser.parseFromString(containerXml, 'application/xml');
+          const rootfileEl = containerDoc.querySelector('rootfile');
+          if (rootfileEl) {
+            opfPath = rootfileEl.getAttribute('full-path');
+          }
+        }
+
+        let contentPaths = [];
+
+        if (opfPath && zip.file(opfPath)) {
+          const opfXml = await zip.file(opfPath).async('text');
+          const opfDoc = parser.parseFromString(opfXml, 'application/xml');
+          const baseDir = opfPath.includes('/') ? opfPath.slice(0, opfPath.lastIndexOf('/') + 1) : '';
+
+          const manifestMap = {};
+          opfDoc.querySelectorAll('manifest > item').forEach((item) => {
+            const id = item.getAttribute('id');
+            const href = item.getAttribute('href');
+            const mediaType = item.getAttribute('media-type') || '';
+            if (id && href) {
+              manifestMap[id] = { href: decodeURIComponent(href), mediaType };
+            }
+          });
+
+          opfDoc.querySelectorAll('spine > itemref').forEach((itemref) => {
+            const idref = itemref.getAttribute('idref');
+            const entry = manifestMap[idref];
+            if (entry && (entry.mediaType.includes('html') || /\.(x?html?|htm)$/i.test(entry.href))) {
+              contentPaths.push(baseDir + entry.href);
+            }
+          });
+        }
+
+        if (contentPaths.length === 0) {
+          contentPaths = Object.keys(zip.files)
+            .filter((name) => !zip.files[name].dir && /\.(x?html?|htm)$/i.test(name))
+            .sort();
+        }
+
+        const chapterTexts = [];
+        for (let i = 0; i < contentPaths.length; i++) {
+          const path = contentPaths[i];
+          const zipEntry = zip.file(path);
+          if (!zipEntry) continue;
+
+          showStatus(`Extrayendo EPUB: sección ${i + 1} de ${contentPaths.length}...`, 'info');
+          const htmlStr = await zipEntry.async('text');
+          const doc = parser.parseFromString(htmlStr, 'text/html');
+
+          doc.querySelectorAll('script, style, nav').forEach((el) => el.remove());
+
+          const blockEls = doc.body
+            ? Array.from(doc.body.querySelectorAll('h1, h2, h3, h4, p, li, blockquote'))
+            : [];
+
+          if (blockEls.length > 0) {
+            const lines = blockEls
+              .map((el) => (el.textContent || '').trim())
+              .filter(Boolean);
+            if (lines.length > 0) {
+              chapterTexts.push(lines.join('\n\n'));
+            }
+          } else if (doc.body) {
+            const fallback = (doc.body.textContent || '').trim();
+            if (fallback) chapterTexts.push(fallback);
+          }
+        }
+
+        return chapterTexts.join('\n\n');
+      }
+
+      // =========================================================================
+      // 7. SÍNTESIS DE VOZ: VOCES NATURALES IA (GEMINI TTS) + VOCES LATINAS LOCALES
+      // =========================================================================
+      function isSpeechSupported() {
+        return typeof window !== 'undefined' && 'speechSynthesis' in window && typeof SpeechSynthesisUtterance !== 'undefined';
+      }
+
+      function pcm16Base64ToWavBlob(base64Pcm, sampleRate = 24000) {
+        const binaryString = atob(base64Pcm);
+        const pcmByteLength = binaryString.length;
+        const wavBuffer = new ArrayBuffer(44 + pcmByteLength);
+        const view = new DataView(wavBuffer);
+
+        const writeString = (offset, str) => {
+          for (let i = 0; i < str.length; i++) {
+            view.setUint8(offset + i, str.charCodeAt(i));
+          }
+        };
+
+        writeString(0, 'RIFF');
+        view.setUint32(4, 36 + pcmByteLength, true);
+        writeString(8, 'WAVE');
+        writeString(12, 'fmt ');
+        view.setUint32(16, 16, true);
+        view.setUint16(20, 1, true);
+        view.setUint16(22, 1, true);
+        view.setUint32(24, sampleRate, true);
+        view.setUint32(28, sampleRate * 2, true);
+        view.setUint16(32, 2, true);
+        view.setUint16(34, 16, true);
+        writeString(36, 'data');
+        view.setUint32(40, pcmByteLength, true);
+
+        const bytes = new Uint8Array(wavBuffer, 44);
+        for (let i = 0; i < pcmByteLength; i++) {
+          bytes[i] = binaryString.charCodeAt(i);
+        }
+
+        return new Blob([wavBuffer], { type: 'audio/wav' });
+      }
+
+      async function synthesizeNaturalAiAudio(text, voiceName, langMode, signal) {
+        const apiKey = '';
+        const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-tts:generateContent?key=${apiKey}`;
+
+        const stylePrefix =
+          langMode === 'en'
+            ? 'Read aloud naturally, smoothly, and continuously in clear neutral English: '
+            : 'Lee en voz alta de forma natural, fluida, continua y expresiva en español latinoamericano neutro (sin acento de España): ';
+
+        const payload = {
+          contents: [
+            {
+              parts: [{ text: `${stylePrefix}${text}` }],
+            },
+          ],
+          generationConfig: {
+            responseModalities: ['AUDIO'],
+            speechConfig: {
+              voiceConfig: {
+                prebuiltVoiceConfig: { voiceName },
+              },
+            },
+          },
+          model: 'gemini-2.5-flash-preview-tts',
+        };
+
+        let attempt = 0;
+        const maxRetries = 3;
+
+        while (attempt <= maxRetries) {
+          if (signal && signal.aborted) {
+            throw new DOMException('Aborted', 'AbortError');
+          }
+
+          const response = await fetch(apiUrl, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload),
+            signal,
+          });
+
+          if (response.ok) {
+            const result = await response.json();
+            const part = result?.candidates?.[0]?.content?.parts?.[0];
+            const audioData = part?.inlineData?.data;
+            const mimeType = part?.inlineData?.mimeType || '';
+
+            if (!audioData) {
+              throw new Error('Respuesta sin datos de audio.');
+            }
+
+            const rateMatch = mimeType.match(/rate=(\d+)/);
+            const sampleRate = rateMatch ? parseInt(rateMatch[1], 10) : 24000;
+            return pcm16Base64ToWavBlob(audioData, sampleRate);
+          }
+
+          if (response.status === 429 || response.status >= 500) {
+            attempt++;
+            if (attempt > maxRetries) break;
+            await new Promise((r) => setTimeout(r, 1000 * Math.pow(2, attempt - 1)));
+            continue;
+          }
+
+          throw new Error(`Error HTTP ${response.status}`);
+        }
+
+        throw new Error('No se pudo obtener audio del servidor tras reintentos.');
+      }
+
+      function getReusableAudioElement() {
+        if (!state.activeAudioEl) {
+          const audio = new Audio();
+          audio.preload = 'auto';
+          audio.setAttribute('playsinline', '');
+          audio.setAttribute('webkit-playsinline', '');
+          state.activeAudioEl = audio;
+        }
+        return state.activeAudioEl;
+      }
+
+      function updateMediaSessionMetadata() {
+        if (!('mediaSession' in navigator)) return;
+
+        try {
+          const total = state.paragraphs.length;
+          const current = total > 0 ? state.currentIndex + 1 : 0;
+          const snippet = (state.paragraphs[state.currentIndex] || '').slice(0, 90);
+
+          navigator.mediaSession.metadata = new MediaMetadata({
+            title: state.docTitle || 'VozLector Móvil',
+            artist: `Párrafo ${current} de ${total}`,
+            album: snippet || 'Lectura continua en voz alta',
+          });
+
+          navigator.mediaSession.playbackState = state.isPlaying && !state.isPaused ? 'playing' : 'paused';
+
+          navigator.mediaSession.setActionHandler('play', () => startReading());
+          navigator.mediaSession.setActionHandler('pause', () => {
+            if (state.isPlaying && !state.isPaused) togglePauseResume();
+          });
+          navigator.mediaSession.setActionHandler('stop', () => stopSpeech(false));
+          navigator.mediaSession.setActionHandler('previoustrack', () => {
+            const prevIdx = Math.max(0, state.currentIndex - 1);
+            speakParagraphAt(prevIdx);
+          });
+          navigator.mediaSession.setActionHandler('nexttrack', () => {
+            const nextIdx = Math.min(state.paragraphs.length - 1, state.currentIndex + 1);
+            speakParagraphAt(nextIdx);
+          });
+        } catch (err) {
+          console.debug('MediaSession no disponible completamente:', err);
+        }
+      }
+
+      async function requestWakeLock() {
+        if (!('wakeLock' in navigator)) return;
+        try {
+          if (!state.wakeLockSentinel) {
+            state.wakeLockSentinel = await navigator.wakeLock.request('screen');
+            state.wakeLockSentinel.addEventListener('release', () => {
+              state.wakeLockSentinel = null;
+            });
+          }
+        } catch (_) {}
+      }
+
+      function releaseWakeLock() {
+        if (state.wakeLockSentinel) {
+          state.wakeLockSentinel.release().catch(() => {});
+          state.wakeLockSentinel = null;
+        }
+      }
+
+      function clearPrefetchCache() {
+        for (const ctrl of state.prefetchControllers.values()) {
+          ctrl.abort();
+        }
+        state.prefetchControllers.clear();
+        state.prefetchCache.clear();
+      }
+
+      function cleanupAiAudio() {
+        clearTimeout(state.speechWatchdogTimer);
+        if (state.aiAbortController) {
+          state.aiAbortController.abort();
+          state.aiAbortController = null;
+        }
+        if (state.activeAudioEl) {
+          state.activeAudioEl.onended = null;
+          state.activeAudioEl.onerror = null;
+          state.activeAudioEl.pause();
+          state.activeAudioEl.removeAttribute('src');
+          state.activeAudioEl.load();
+        }
+        if (state.activeAudioUrl) {
+          URL.revokeObjectURL(state.activeAudioUrl);
+          state.activeAudioUrl = null;
+        }
+      }
+
+      function prefetchAheadParagraphs(startIndex, voiceName, langMode) {
+        for (const [cachedIdx] of state.prefetchCache.entries()) {
+          if (cachedIdx < startIndex || cachedIdx > startIndex + 3) {
+            state.prefetchCache.delete(cachedIdx);
+          }
+        }
+
+        const targets = [startIndex + 1, startIndex + 2];
+        for (const targetIdx of targets) {
+          if (targetIdx >= state.paragraphs.length) continue;
+          if (state.prefetchCache.has(targetIdx) || state.prefetchControllers.has(targetIdx)) continue;
+
+          const ctrl = new AbortController();
+          state.prefetchControllers.set(targetIdx, ctrl);
+
+          const promise = synthesizeNaturalAiAudio(
+            state.paragraphs[targetIdx],
+            voiceName,
+            langMode,
+            ctrl.signal
+          )
+            .then((blob) => {
+              state.prefetchControllers.delete(targetIdx);
+              return blob;
+            })
+            .catch((err) => {
+              state.prefetchControllers.delete(targetIdx);
+              state.prefetchCache.delete(targetIdx);
+              throw err;
+            });
+
+          state.prefetchCache.set(targetIdx, promise);
+        }
+      }
+
+      function loadVoices() {
+        if (isSpeechSupported()) {
+          state.voices = window.speechSynthesis.getVoices() || [];
+        }
+        populateVoiceSelector();
+      }
+
+      function populateVoiceSelector() {
+        const langMode = state.settings.language;
+        const previousVoice = state.settings.voiceURI;
+        els.voiceSelect.innerHTML = '';
+
+        const aiGroup = document.createElement('optgroup');
+        aiGroup.label = 'Voces Naturales IA (Recomendadas — 2do plano)';
+        for (const aiVoice of AI_NATURAL_VOICES) {
+          const opt = document.createElement('option');
+          opt.value = aiVoice.id;
+          opt.textContent = aiVoice.label;
+          aiGroup.appendChild(opt);
+        }
+        els.voiceSelect.appendChild(aiGroup);
+
+        const localGroup = document.createElement('optgroup');
+        localGroup.label = IS_APPLE_DEVICE
+          ? 'Voces Locales de iPhone / iPad (iOS)'
+          : 'Voces Locales del Teléfono (Sin conexión)';
+
+        let filteredLocal = [];
+        if (langMode === 'es-latam') {
+          filteredLocal = state.voices.filter((v) => {
+            const lang = (v.lang || '').toLowerCase();
+            const name = (v.name || '').toLowerCase();
+            if (!lang.startsWith('es')) return false;
+            const isSpain =
+              lang === 'es-es' ||
+              lang.startsWith('es-es-') ||
+              name.includes('spain') ||
+              name.includes('españa') ||
+              name.includes('castilian') ||
+              name.includes('mónica') ||
+              name.includes('jorge');
+            return !isSpain;
+          });
+        } else if (langMode === 'es-all') {
+          filteredLocal = state.voices.filter((v) => (v.lang || '').toLowerCase().startsWith('es'));
+        } else {
+          filteredLocal = state.voices.filter((v) => (v.lang || '').toLowerCase().startsWith('en'));
+        }
+
+        filteredLocal.sort((a, b) => {
+          const aNatural = /natural|neural|online|premium|enhanced|siri|paulina|juan|samantha|google/i.test(a.name) ? 0 : 1;
+          const bNatural = /natural|neural|online|premium|enhanced|siri|paulina|juan|samantha|google/i.test(b.name) ? 0 : 1;
+          if (aNatural !== bNatural) return aNatural - bNatural;
+          return a.name.localeCompare(b.name);
+        });
+
+        if (filteredLocal.length === 0 && isSpeechSupported()) {
+          const fallbackOpt = document.createElement('option');
+          fallbackOpt.value = 'local:default';
+          fallbackOpt.textContent = langMode.startsWith('es')
+            ? 'Voz predeterminada del dispositivo (Español)'
+            : 'Voz predeterminada del dispositivo (English)';
+          localGroup.appendChild(fallbackOpt);
+        } else {
+          for (const voice of filteredLocal) {
+            const opt = document.createElement('option');
+            opt.value = `local:${voice.voiceURI}`;
+            const tag = /natural|neural|online|premium|enhanced|siri/i.test(voice.name) ? ' · Natural' : '';
+            opt.textContent = `${voice.name} (${voice.lang})${tag}`;
+            localGroup.appendChild(opt);
+          }
+        }
+
+        if (localGroup.children.length > 0) {
+          els.voiceSelect.appendChild(localGroup);
+        }
+
+        const availableValues = Array.from(els.voiceSelect.options).map((o) => o.value);
+        if (previousVoice && availableValues.includes(previousVoice)) {
+          els.voiceSelect.value = previousVoice;
+        } else {
+          els.voiceSelect.value = AI_NATURAL_VOICES[0].id;
+          state.settings.voiceURI = AI_NATURAL_VOICES[0].id;
+        }
+      }
+
+      async function speakParagraphAt(index) {
+        if (state.paragraphs.length === 0) {
+          showStatus('No hay texto cargado para leer.', 'warn');
+          return;
+        }
+
+        if (index < 0) index = 0;
+        if (index >= state.paragraphs.length) {
+          stopSpeech(false);
+          showStatus('Lectura completada al 100%.', 'info');
+          return;
+        }
+
+        unlockIosAudioAndSpeech();
+        cleanupAiAudio();
+        if (isSpeechSupported()) {
+          window.speechSynthesis.cancel();
+        }
+
+        state.currentIndex = index;
+        state.isPlaying = true;
+        state.isPaused = false;
+        updatePauseResumeButtonUI();
+        highlightAndScrollToParagraph(index, true);
+        updateProgressUI();
+        saveDocumentPosition(state.docTitle, index);
+        updateMediaSessionMetadata();
+        requestWakeLock();
+
+        const textToSpeak = state.paragraphs[index];
+        const selectedUri = state.settings.voiceURI || '';
+
+        if (selectedUri.startsWith('ai:')) {
+          const voiceName = selectedUri.replace('ai:', '');
+          const controller = new AbortController();
+          state.aiAbortController = controller;
+
+          try {
+            let wavBlob;
+            if (state.prefetchCache.has(index)) {
+              wavBlob = await state.prefetchCache.get(index);
+              state.prefetchCache.delete(index);
+            } else {
+              showStatus('Generando voz natural fluida...', 'info');
+              wavBlob = await synthesizeNaturalAiAudio(
+                textToSpeak,
+                voiceName,
+                state.settings.language,
+                controller.signal
+              );
+            }
+
+            if (controller.signal.aborted || !state.isPlaying || state.currentIndex !== index) {
+              return;
+            }
+
+            showStatus('');
+            prefetchAheadParagraphs(index, voiceName, state.settings.language);
+
+            const audioUrl = URL.createObjectURL(wavBlob);
+            state.activeAudioUrl = audioUrl;
+
+            const audioEl = getReusableAudioElement();
+            audioEl.src = audioUrl;
+            audioEl.playbackRate = state.settings.rate;
+            audioEl.volume = state.settings.volume;
+
+            audioEl.onended = () => {
+              if (state.isPlaying && !state.isPaused && state.currentIndex === index) {
+                speakParagraphAt(index + 1);
+              }
+            };
+
+            audioEl.onerror = () => {
+              if (!state.isPlaying) return;
+              showStatus('No se pudo reproducir el audio IA. Cambiando a voz del dispositivo...', 'warn');
+              state.settings.voiceURI = 'local:default';
+              els.voiceSelect.value = 'local:default';
+              speakParagraphAt(index);
+            };
+
+            if (state.isPaused) {
+              return;
+            }
+
+            await audioEl.play();
+            return;
+          } catch (err) {
+            if (err.name === 'AbortError') return;
+            console.warn('Fallo en Voz Natural IA, usando respaldo local:', err);
+            if (!isSpeechSupported()) {
+              state.isPlaying = false;
+              updatePauseResumeButtonUI();
+              showStatus('No se pudo conectar con la Voz Natural IA y tu navegador no tiene voces locales.', 'error');
+              return;
+            }
+            showStatus('Usando voz local del dispositivo...', 'warn');
+          }
+        }
+
+        if (!isSpeechSupported()) {
+          state.isPlaying = false;
+          updatePauseResumeButtonUI();
+          showStatus(
+            'Tu navegador no soporta voces locales. Elige una "Voz Natural IA" arriba o abre en Safari / Chrome.',
+            'error'
+          );
+          return;
+        }
+
+        const utterance = new SpeechSynthesisUtterance(textToSpeak);
+        const rawLocalUri = selectedUri.startsWith('local:') ? selectedUri.replace('local:', '') : '';
+        const chosenVoice = state.voices.find((v) => v.voiceURI === rawLocalUri);
+
+        if (chosenVoice) {
+          utterance.voice = chosenVoice;
+          utterance.lang = chosenVoice.lang;
+        } else {
+          utterance.lang = state.settings.language === 'en' ? 'en-US' : 'es-MX';
+        }
+
+        utterance.rate = state.settings.rate;
+        utterance.pitch = state.settings.pitch;
+        utterance.volume = state.settings.volume;
+
+        let advanced = false;
+        const advanceNext = () => {
+          if (advanced) return;
+          advanced = true;
+          clearTimeout(state.speechWatchdogTimer);
+          if (state.isPlaying && !state.isPaused && state.currentIndex === index) {
+            speakParagraphAt(index + 1);
+          }
+        };
+
+        utterance.onend = advanceNext;
+
+        utterance.onerror = (event) => {
+          clearTimeout(state.speechWatchdogTimer);
+          if (event.error === 'interrupted' || event.error === 'canceled') {
+            return;
+          }
+          console.error('Error en speechSynthesis:', event.error);
+          state.isPlaying = false;
+          state.isPaused = false;
+          updatePauseResumeButtonUI();
+          showStatus(
+            `Ocurrió un problema con la voz (${event.error}). Verifica que el iPhone no esté en modo silencio o prueba otra voz.`,
+            'warn'
+          );
+        };
+
+        const wordsCount = Math.max(1, textToSpeak.split(/\s+/).length);
+        const estimatedMs = Math.max(3500, ((wordsCount / 2.3) / Math.max(0.5, state.settings.rate)) * 1000 + 2500);
+        clearTimeout(state.speechWatchdogTimer);
+        state.speechWatchdogTimer = setTimeout(() => {
+          if (state.isPlaying && !state.isPaused && !window.speechSynthesis.speaking && state.currentIndex === index) {
+            advanceNext();
+          }
+        }, estimatedMs);
+
+        // En iOS Safari ayuda asegurar que no quede atascado en pausa antes de hablar
+        if (IS_APPLE_DEVICE && window.speechSynthesis.paused) {
+          window.speechSynthesis.resume();
+        }
+        window.speechSynthesis.speak(utterance);
+      }
+
+      function startReading() {
+        unlockIosAudioAndSpeech();
+        if (state.isPaused) {
+          if (state.activeAudioEl && state.activeAudioEl.src) {
+            state.activeAudioEl.play();
+            state.isPaused = false;
+            state.isPlaying = true;
+            updatePauseResumeButtonUI();
+            updateMediaSessionMetadata();
+            return;
+          }
+          if (isSpeechSupported()) {
+            if (IS_APPLE_DEVICE) {
+              // iOS Safari suele ignorar speechSynthesis.resume() tras una pausa larga; relanzamos el párrafo actual
+              speakParagraphAt(state.currentIndex);
+              return;
+            }
+            window.speechSynthesis.resume();
+            state.isPaused = false;
+            state.isPlaying = true;
+            updatePauseResumeButtonUI();
+            updateMediaSessionMetadata();
+            return;
+          }
+        }
+        speakParagraphAt(state.currentIndex);
+      }
+
+      function togglePauseResume() {
+        unlockIosAudioAndSpeech();
+        if (!state.isPlaying && !state.isPaused) {
+          startReading();
+          return;
+        }
+
+        if (state.isPaused) {
+          if (state.activeAudioEl && state.activeAudioEl.src) {
+            state.activeAudioEl.play();
+            state.isPaused = false;
+            state.isPlaying = true;
+            updatePauseResumeButtonUI();
+            updateMediaSessionMetadata();
+          } else if (isSpeechSupported()) {
+            if (IS_APPLE_DEVICE) {
+              speakParagraphAt(state.currentIndex);
+              return;
+            }
+            window.speechSynthesis.resume();
+            state.isPaused = false;
+            state.isPlaying = true;
+            updatePauseResumeButtonUI();
+            updateMediaSessionMetadata();
+          }
+        } else {
+          if (state.activeAudioEl && state.activeAudioEl.src) {
+            state.activeAudioEl.pause();
+          } else if (isSpeechSupported()) {
+            if (IS_APPLE_DEVICE) {
+              // En iOS Safari cancel() detiene limpio para poder reanudar desde el mismo párrafo sin trabarse
+              window.speechSynthesis.cancel();
+            } else {
+              window.speechSynthesis.pause();
+            }
+          }
+          state.isPaused = true;
+          updatePauseResumeButtonUI();
+          updateMediaSessionMetadata();
+        }
+      }
+
+      function stopSpeech(resetToStart = false) {
+        state.isPlaying = false;
+        state.isPaused = false;
+        clearTimeout(state.speechWatchdogTimer);
+        cleanupAiAudio();
+        releaseWakeLock();
+        if (isSpeechSupported()) {
+          window.speechSynthesis.cancel();
+        }
+        if (resetToStart) {
+          state.currentIndex = 0;
+          saveDocumentPosition(state.docTitle, 0);
+          highlightAndScrollToParagraph(0, true);
+          updateProgressUI();
+        }
+        updatePauseResumeButtonUI();
+        updateMediaSessionMetadata();
+      }
+
+      function scheduleLiveSpeechRestart() {
+        if (!state.isPlaying || state.isPaused) return;
+        clearTimeout(state.liveUpdateTimer);
+        state.liveUpdateTimer = setTimeout(() => {
+          if (state.isPlaying && !state.isPaused) {
+            speakParagraphAt(state.currentIndex);
+          }
+        }, 180);
+      }
+
+      // =========================================================================
+      // 8. RENDERIZADO DEL DOCUMENTO, RESALTADO Y BARRA DE UBICACIÓN
+      // =========================================================================
+      function updatePauseResumeButtonUI() {
+        if (state.isPaused) {
+          els.pauseResumeText.textContent = 'Reanudar';
+          els.pauseIcon.innerHTML = '<path d="M8 5v14l11-7z" />';
+        } else {
+          els.pauseResumeText.textContent = 'Pausar';
+          els.pauseIcon.innerHTML = '<path d="M6 5h4v14H6zm8 0h4v14h-4z" />';
+        }
+      }
+
+      function computeProgressPercent(index, total) {
+        if (total <= 0) return 0;
+        if (total === 1) return 100;
+        return Math.round((index / (total - 1)) * 100);
+      }
+
+      function updateProgressUI() {
+        const total = state.paragraphs.length;
+        const current = total > 0 ? state.currentIndex + 1 : 0;
+        const pct = computeProgressPercent(state.currentIndex, total);
+
+        els.progressTextLabel.textContent = `${pct}% · Párrafo ${current}/${total}`;
+
+        const maxVal = Math.max(0, total - 1);
+        els.seekScrubber.max = String(maxVal);
+        if (!state.isScrubbing) {
+          els.seekScrubber.value = String(Math.min(state.currentIndex, maxVal));
+        }
+
+        const fillPct = maxVal > 0 ? (Number(els.seekScrubber.value) / maxVal) * 100 : 0;
+        els.seekScrubber.style.background =
+          `linear-gradient(to right, #38bdf8 0%, #38bdf8 ${fillPct}%, #1e293b ${fillPct}%, #1e293b 100%)`;
+      }
+
+      function jumpToParagraph(targetIndex, autoPlayIfIdle = false) {
+        const total = state.paragraphs.length;
+        if (total === 0) return;
+
+        const clamped = Math.max(0, Math.min(total - 1, targetIndex));
+        state.currentIndex = clamped;
+        saveDocumentPosition(state.docTitle, clamped);
+        highlightAndScrollToParagraph(clamped, true);
+        updateProgressUI();
+
+        if (state.isPlaying || autoPlayIfIdle) {
+          speakParagraphAt(clamped);
+        } else if (isSpeechSupported()) {
+          window.speechSynthesis.cancel();
+        }
+      }
+
+      function highlightAndScrollToParagraph(index, smoothScroll = true) {
+        const nodes = els.readerContainer.querySelectorAll('.reader-paragraph');
+        nodes.forEach((node, idx) => {
+          if (idx === index) {
+            node.classList.add('paragraph-active');
+            if (smoothScroll) {
+              node.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            }
+          } else {
+            node.classList.remove('paragraph-active');
+          }
+        });
+      }
+
+      function renderParagraphs() {
+        els.readerContainer.innerHTML = '';
+
+        if (state.paragraphs.length === 0) {
+          const emptyMsg = document.createElement('p');
+          emptyMsg.className = 'py-8 text-center text-sm text-slate-400';
+          emptyMsg.textContent = 'No hay contenido disponible para mostrar.';
+          els.readerContainer.appendChild(emptyMsg);
+          updateProgressUI();
+          return;
+        }
+
+        const fragment = document.createDocumentFragment();
+        state.paragraphs.forEach((text, index) => {
+          const p = document.createElement('p');
+          p.dataset.index = String(index);
+          p.className =
+            'reader-paragraph cursor-pointer rounded-xl border-l-4 border-transparent px-3 py-2.5 transition hover:bg-slate-800/70';
+          p.textContent = text;
+
+          p.addEventListener('click', () => {
+            speakParagraphAt(index);
+          });
+
+          fragment.appendChild(p);
+        });
+
+        els.readerContainer.appendChild(fragment);
+        highlightAndScrollToParagraph(state.currentIndex, false);
+        updateProgressUI();
+      }
+
+      function loadDocument(title, rawText, collapseSourcePanel = false) {
+        stopSpeech(false);
+        clearPrefetchCache();
+
+        const paragraphs = splitTextIntoParagraphs(rawText);
+        if (paragraphs.length === 0) {
+          showStatus(
+            'No se encontró texto legible en el documento. Si es un PDF escaneado (solo imágenes), intenta copiar y pegar el texto manualmente.',
+            'warn'
+          );
+          return false;
+        }
+
+        state.docTitle = title;
+        state.paragraphs = paragraphs;
+        els.docTitleLabel.textContent = title;
+
+        const savedIndex = getSavedDocumentPosition(title);
+        state.currentIndex = savedIndex < paragraphs.length ? savedIndex : 0;
+
+        renderParagraphs();
+
+        if (collapseSourcePanel) {
+          els.sourcePanel.classList.add('hidden');
+        }
+
+        if (state.currentIndex > 0) {
+          showStatus(
+            `Documento cargado (${paragraphs.length} párrafos). Se restauró tu posición en el párrafo ${state.currentIndex + 1}.`,
+            'info'
+          );
+        } else {
+          showStatus(`Documento cargado listo para leer (${paragraphs.length} párrafos).`, 'info');
+        }
+
+        return true;
+      }
+
+      // =========================================================================
+      // 9. SINCRONIZACIÓN DE CONTROLES Y EVENTOS DE USUARIO
+      // =========================================================================
+      function applyRateSetting(newRate, triggerRestart = true) {
+        const clamped = Math.max(0.5, Math.min(2.5, Number(newRate) || 1.0));
+        state.settings.rate = clamped;
+        els.rateSlider.value = String(clamped);
+        els.rateValueLabel.textContent = `${clamped.toFixed(1)}x`;
+        els.quickRateCycleBtn.textContent = `${clamped.toFixed(1)}x`;
+
+        document.querySelectorAll('.rate-preset').forEach((btn) => {
+          const btnRate = parseFloat(btn.dataset.rate);
+          if (Math.abs(btnRate - clamped) < 0.05) {
+            btn.classList.remove('border-slate-700', 'bg-slate-800', 'text-slate-200');
+            btn.classList.add('border-sky-400', 'bg-sky-500/20', 'text-sky-200');
+          } else {
+            btn.classList.remove('border-sky-400', 'bg-sky-500/20', 'text-sky-200');
+            btn.classList.add('border-slate-700', 'bg-slate-800', 'text-slate-200');
+          }
+        });
+
+        saveSettings();
+
+        if (state.activeAudioEl && state.activeAudioEl.src) {
+          state.activeAudioEl.playbackRate = state.settings.rate;
+        } else if (triggerRestart) {
+          scheduleLiveSpeechRestart();
+        }
+      }
+
+      function applyFontSizeSetting(newSize) {
+        const clamped = Math.max(14, Math.min(28, Number(newSize) || 18));
+        state.settings.fontSize = clamped;
+        els.readerContainer.style.fontSize = `${clamped}px`;
+        els.fontSizeLabel.textContent = `${clamped}px`;
+        saveSettings();
+      }
+
+      function syncUIFromSettings() {
+        els.languageSelect.value = state.settings.language;
+        applyRateSetting(state.settings.rate, false);
+        els.pitchSlider.value = String(state.settings.pitch);
+        els.pitchValueLabel.textContent = Number(state.settings.pitch).toFixed(1);
+        els.volumeSlider.value = String(state.settings.volume);
+        els.volumeValueLabel.textContent = `${Math.round(state.settings.volume * 100)}%`;
+        applyFontSizeSetting(state.settings.fontSize);
+      }
+
+      function bindEvents() {
+        document.addEventListener('touchstart', unlockIosAudioAndSpeech, { once: true, passive: true });
+        document.addEventListener('click', unlockIosAudioAndSpeech, { once: true });
+
+        let deferredInstallPrompt = null;
+
+        window.addEventListener('beforeinstallprompt', (e) => {
+          e.preventDefault();
+          deferredInstallPrompt = e;
+          els.nativeInstallSection.classList.remove('hidden');
+        });
+
+        window.addEventListener('appinstalled', () => {
+          deferredInstallPrompt = null;
+          els.installModal.classList.add('hidden');
+          els.installModal.classList.remove('flex');
+          showStatus('¡VozLector instalada! Ya tienes su ícono en tu pantalla de inicio.', 'info');
+        });
+
+        els.installAppBtn.addEventListener('click', async () => {
+          if (deferredInstallPrompt) {
+            deferredInstallPrompt.prompt();
+            const choice = await deferredInstallPrompt.userChoice;
+            if (choice && choice.outcome === 'accepted') {
+              deferredInstallPrompt = null;
+              return;
+            }
+          }
+          els.installModal.classList.remove('hidden');
+          els.installModal.classList.add('flex');
+        });
+
+        els.triggerNativeInstallBtn.addEventListener('click', async () => {
+          if (!deferredInstallPrompt) return;
+          deferredInstallPrompt.prompt();
+          await deferredInstallPrompt.userChoice;
+          deferredInstallPrompt = null;
+          els.installModal.classList.add('hidden');
+          els.installModal.classList.remove('flex');
+        });
+
+        els.closeInstallModalBtn.addEventListener('click', () => {
+          els.installModal.classList.add('hidden');
+          els.installModal.classList.remove('flex');
+        });
+
+        els.installModal.addEventListener('click', (e) => {
+          if (e.target === els.installModal) {
+            els.installModal.classList.add('hidden');
+            els.installModal.classList.remove('flex');
+          }
+        });
+
+        els.toggleSourceBtn.addEventListener('click', () => {
+          els.sourcePanel.classList.toggle('hidden');
+        });
+
+        els.toggleDockSettingsBtn.addEventListener('click', () => {
+          const isHidden = els.dockDrawer.classList.toggle('hidden');
+          els.toggleDockSettingsBtn.setAttribute('aria-expanded', String(!isHidden));
+        });
+
+        els.quickRateCycleBtn.addEventListener('click', () => {
+          const cycle = [1.0, 1.25, 1.5, 1.8, 2.0, 0.8];
+          const current = state.settings.rate;
+          const nextIdx = cycle.findIndex((r) => r > current + 0.05);
+          const nextRate = nextIdx >= 0 ? cycle[nextIdx] : cycle[0];
+          applyRateSetting(nextRate, true);
+        });
+
+        els.pdfFileInput.addEventListener('change', async (e) => {
+          const file = e.target.files && e.target.files[0];
+          if (!file) return;
+          try {
+            showStatus(`Procesando archivo PDF "${file.name}"...`, 'info');
+            const extractedText = await extractTextFromPdf(file);
+            loadDocument(file.name, extractedText, true);
+          } catch (err) {
+            console.error(err);
+            showStatus(`Error al leer el PDF: ${err.message}`, 'error');
+          } finally {
+            e.target.value = '';
+          }
+        });
+
+        els.epubFileInput.addEventListener('change', async (e) => {
+          const file = e.target.files && e.target.files[0];
+          if (!file) return;
+          try {
+            showStatus(`Procesando libro EPUB "${file.name}"...`, 'info');
+            const extractedText = await extractTextFromEpub(file);
+            loadDocument(file.name, extractedText, true);
+          } catch (err) {
+            console.error(err);
+            showStatus(`Error al leer el EPUB: ${err.message}`, 'error');
+          } finally {
+            e.target.value = '';
+          }
+        });
+
+        els.loadDemoEsBtn.addEventListener('click', () => {
+          state.settings.language = 'es-latam';
+          els.languageSelect.value = 'es-latam';
+          populateVoiceSelector();
+          saveSettings();
+          loadDocument(DEMO_DOCS['es-latam'].title, DEMO_DOCS['es-latam'].text, true);
+        });
+
+        els.loadDemoEnBtn.addEventListener('click', () => {
+          state.settings.language = 'en';
+          els.languageSelect.value = 'en';
+          populateVoiceSelector();
+          saveSettings();
+          loadDocument(DEMO_DOCS.en.title, DEMO_DOCS.en.text, true);
+        });
+
+        els.loadPastedTextBtn.addEventListener('click', () => {
+          const text = els.pasteTextArea.value;
+          const customTitle = els.customTitleInput.value.trim() || 'Texto personalizado';
+          loadDocument(customTitle, text, true);
+        });
+
+        els.languageSelect.addEventListener('change', (e) => {
+          state.settings.language = e.target.value;
+          clearPrefetchCache();
+          populateVoiceSelector();
+          saveSettings();
+          scheduleLiveSpeechRestart();
+        });
+
+        els.voiceSelect.addEventListener('change', (e) => {
+          state.settings.voiceURI = e.target.value;
+          clearPrefetchCache();
+          saveSettings();
+          scheduleLiveSpeechRestart();
+        });
+
+        els.rateSlider.addEventListener('input', (e) => {
+          applyRateSetting(parseFloat(e.target.value), true);
+        });
+
+        document.querySelectorAll('.rate-preset').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            applyRateSetting(parseFloat(btn.dataset.rate), true);
+          });
+        });
+
+        els.pitchSlider.addEventListener('input', (e) => {
+          const val = parseFloat(e.target.value) || 1.0;
+          state.settings.pitch = val;
+          els.pitchValueLabel.textContent = val.toFixed(1);
+          saveSettings();
+          if (!state.activeAudioEl || !state.activeAudioEl.src) {
+            scheduleLiveSpeechRestart();
+          }
+        });
+
+        els.volumeSlider.addEventListener('input', (e) => {
+          const val = parseFloat(e.target.value) || 1.0;
+          state.settings.volume = val;
+          els.volumeValueLabel.textContent = `${Math.round(val * 100)}%`;
+          saveSettings();
+          if (state.activeAudioEl && state.activeAudioEl.src) {
+            state.activeAudioEl.volume = val;
+          } else {
+            scheduleLiveSpeechRestart();
+          }
+        });
+
+        els.playBtn.addEventListener('click', () => {
+          startReading();
+        });
+
+        els.pauseResumeBtn.addEventListener('click', () => {
+          togglePauseResume();
+        });
+
+        els.stopBtn.addEventListener('click', () => {
+          stopSpeech(false);
+        });
+
+        els.prevBtn.addEventListener('click', () => {
+          const prevIdx = Math.max(0, state.currentIndex - 1);
+          jumpToParagraph(prevIdx, false);
+        });
+
+        els.nextBtn.addEventListener('click', () => {
+          const nextIdx = Math.min(state.paragraphs.length - 1, state.currentIndex + 1);
+          jumpToParagraph(nextIdx, false);
+        });
+
+        els.seekScrubber.addEventListener('input', (e) => {
+          const total = state.paragraphs.length;
+          if (total === 0) return;
+
+          state.isScrubbing = true;
+          const previewIdx = Math.max(0, Math.min(total - 1, parseInt(e.target.value, 10) || 0));
+          const pct = computeProgressPercent(previewIdx, total);
+
+          els.seekPreviewBox.classList.remove('hidden');
+          els.seekPreviewMeta.textContent = `${pct}% • Párrafo ${previewIdx + 1} / ${total}`;
+          els.seekPreviewSnippet.textContent = state.paragraphs[previewIdx] || '';
+
+          const maxVal = Math.max(1, total - 1);
+          const fillPct = total > 1 ? (previewIdx / maxVal) * 100 : 100;
+          els.seekScrubber.style.background =
+            `linear-gradient(to right, #38bdf8 0%, #38bdf8 ${fillPct}%, #1e293b ${fillPct}%, #1e293b 100%)`;
+        });
+
+        els.seekScrubber.addEventListener('change', (e) => {
+          state.isScrubbing = false;
+          els.seekPreviewBox.classList.add('hidden');
+          const targetIdx = parseInt(e.target.value, 10) || 0;
+          jumpToParagraph(targetIdx, false);
+        });
+
+        els.jumpStartBtn.addEventListener('click', () => jumpToParagraph(0, false));
+        els.jumpBack5Btn.addEventListener('click', () => jumpToParagraph(state.currentIndex - 5, false));
+        els.jumpForward5Btn.addEventListener('click', () => jumpToParagraph(state.currentIndex + 5, false));
+        els.jumpEndBtn.addEventListener('click', () => jumpToParagraph(state.paragraphs.length - 1, false));
+
+        els.fontDecreaseBtn.addEventListener('click', () => {
+          applyFontSizeSetting(state.settings.fontSize - 2);
+        });
+        els.fontIncreaseBtn.addEventListener('click', () => {
+          applyFontSizeSetting(state.settings.fontSize + 2);
+        });
+
+        document.addEventListener('visibilitychange', () => {
+          if (document.visibilityState === 'visible' && state.isPlaying && !state.isPaused) {
+            requestWakeLock();
+            highlightAndScrollToParagraph(state.currentIndex, true);
+          }
+        });
+
+        window.addEventListener('beforeunload', () => {
+          cleanupAiAudio();
+          clearPrefetchCache();
+          releaseWakeLock();
+          if (isSpeechSupported()) {
+            window.speechSynthesis.cancel();
+          }
+        });
+      }
+
+      // =========================================================================
+      // 10. INICIALIZACIÓN Y CONFIGURACIÓN PWA CON ÍCONO PNG REAL PARA APPLE/ANDROID
+      // =========================================================================
+      function generatePngAppIconDataUrl(size = 512) {
+        try {
+          const canvas = document.createElement('canvas');
+          canvas.width = size;
+          canvas.height = size;
+          const ctx = canvas.getContext('2d');
+          if (!ctx) return null;
+
+          const grad = ctx.createLinearGradient(0, 0, size, size);
+          grad.addColorStop(0, '#38bdf8');
+          grad.addColorStop(1, '#1d4ed8');
+          ctx.fillStyle = grad;
+          ctx.fillRect(0, 0, size, size);
+
+          ctx.fillStyle = '#0f172a';
+          ctx.beginPath();
+          ctx.moveTo(size * 0.41, size * 0.30);
+          ctx.lineTo(size * 0.26, size * 0.42);
+          ctx.lineTo(size * 0.16, size * 0.42);
+          ctx.lineTo(size * 0.16, size * 0.58);
+          ctx.lineTo(size * 0.26, size * 0.58);
+          ctx.lineTo(size * 0.41, size * 0.70);
+          ctx.closePath();
+          ctx.fill();
+
+          ctx.strokeStyle = '#0f172a';
+          ctx.lineWidth = size * 0.065;
+          ctx.lineCap = 'round';
+
+          ctx.beginPath();
+          ctx.arc(size * 0.45, size * 0.50, size * 0.17, -Math.PI * 0.32, Math.PI * 0.32);
+          ctx.stroke();
+
+          ctx.beginPath();
+          ctx.arc(size * 0.45, size * 0.50, size * 0.31, -Math.PI * 0.34, Math.PI * 0.34);
+          ctx.stroke();
+
+          return canvas.toDataURL('image/png');
+        } catch (_) {
+          return null;
+        }
+      }
+
+      function setupPwaManifestAndIcon() {
+        try {
+          const pngIconUrl = generatePngAppIconDataUrl(512);
+          const applePngIconUrl = generatePngAppIconDataUrl(180) || pngIconUrl;
+
+          const faviconEl = document.getElementById('faviconLink');
+          const appleIconEl = document.getElementById('appleTouchIconLink');
+          if (faviconEl && pngIconUrl) faviconEl.href = pngIconUrl;
+          if (appleIconEl && applePngIconUrl) appleIconEl.href = applePngIconUrl;
+
+          const startUrl = window.location.protocol.startsWith('http') ? window.location.href : '.';
+          const manifestObj = {
+            name: 'VozLector — Lector en Voz Alta',
+            short_name: 'VozLector',
+            description: 'Lector de PDF, EPUB y texto en voz alta en español e inglés.',
+            start_url: startUrl,
+            display: 'standalone',
+            orientation: 'portrait',
+            background_color: '#0f172a',
+            theme_color: '#0f172a',
+            icons: pngIconUrl
+              ? [
+                  {
+                    src: pngIconUrl,
+                    sizes: '512x512',
+                    type: 'image/png',
+                    purpose: 'any maskable',
+                  },
+                ]
+              : [],
+          };
+
+          const manifestBlob = new Blob([JSON.stringify(manifestObj)], { type: 'application/manifest+json' });
+          const manifestUrl = URL.createObjectURL(manifestBlob);
+          const manifestEl = document.getElementById('dynamicManifestLink');
+          if (manifestEl) manifestEl.href = manifestUrl;
+
+          if ('serviceWorker' in navigator && window.location.protocol.startsWith('http')) {
+            const swCode = `
+              self.addEventListener('install', (e) => self.skipWaiting());
+              self.addEventListener('activate', (e) => e.waitUntil(self.clients.claim()));
+              self.addEventListener('fetch', (e) => {
+                if (e.request.method !== 'GET') return;
+                e.respondWith(fetch(e.request).catch(() => caches.match(e.request)));
+              });
+            `;
+            const swBlob = new Blob([swCode], { type: 'application/javascript' });
+            const swUrl = URL.createObjectURL(swBlob);
+            navigator.serviceWorker.register(swUrl).catch(() => {});
+          }
+        } catch (err) {
+          console.debug('Configuración PWA opcional omitida:', err);
+        }
+      }
+
+      function init() {
+        setupPwaManifestAndIcon();
+        loadSettings();
+        syncUIFromSettings();
+        bindEvents();
+
+        if (isSpeechSupported()) {
+          loadVoices();
+          window.speechSynthesis.onvoiceschanged = loadVoices;
+          // En iOS Safari onvoiceschanged a veces tarda o no dispara; reintentamos brevemente
+          if (IS_APPLE_DEVICE) {
+            setTimeout(loadVoices, 300);
+            setTimeout(loadVoices, 1200);
+          }
+        } else {
+          populateVoiceSelector();
+        }
+
+        const initialDoc = state.settings.language === 'en' ? DEMO_DOCS.en : DEMO_DOCS['es-latam'];
+        loadDocument(initialDoc.title, initialDoc.text, false);
+      }
+
+      if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', init);
+      } else {
+        init();
+      }
+    })();
+  </script>
+</body>
+</html>
