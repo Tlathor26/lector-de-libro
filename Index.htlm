@@ -1,0 +1,685 @@
+```html
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>VozLector — Lector en Voz Alta para PDF, EPUB y Texto</title>
+
+  <!-- Metadatos PWA para que Android e iOS la instalen y abran como app nativa sin barra de navegador -->
+  <meta name="application-name" content="VozLector" />
+  <meta name="apple-mobile-web-app-title" content="VozLector" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="theme-color" content="#0f172a" />
+  <link id="dynamicManifestLink" rel="manifest" />
+  <link id="appleTouchIconLink" rel="apple-touch-icon" sizes="180x180" />
+  <link id="faviconLink" rel="icon" type="image/png" />
+
+  <!-- Fuente Inter para lectura cómoda y clara en pantallas móviles -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+
+  <!-- Tailwind CSS vía CDN -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'system-ui', '-apple-system', 'BlinkMacSystemFont', 'sans-serif'],
+          },
+          colors: {
+            canvas: '#0f172a',
+            surface: '#1e293b',
+            surfaceHover: '#334155',
+            accent: '#38bdf8',
+            accentDark: '#0284c7',
+          },
+        },
+      },
+    };
+  </script>
+
+  <!-- PDF.js vía CDN para extracción de texto en archivos .pdf -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+
+  <!-- JSZip vía CDN para descomprimir archivos .epub y extraer contenido XHTML/HTML/OPF -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+
+  <style>
+    body {
+      background-color: #0f172a;
+      color: #f8fafc;
+      overflow-x: hidden;
+      padding-top: env(safe-area-inset-top);
+    }
+
+    .paragraph-active {
+      background-color: rgba(56, 189, 248, 0.16);
+      border-left: 4px solid #38bdf8;
+      color: #ffffff;
+    }
+
+    input[type="range"] {
+      accent-color: #38bdf8;
+    }
+
+    #seekScrubber {
+      -webkit-appearance: none;
+      appearance: none;
+      height: 10px;
+      border-radius: 9999px;
+      background: linear-gradient(to right, #38bdf8 0%, #38bdf8 0%, #1e293b 0%, #1e293b 100%);
+      outline: none;
+      touch-action: pan-x;
+    }
+
+    #seekScrubber::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 24px;
+      height: 24px;
+      border-radius: 9999px;
+      background: #38bdf8;
+      border: 3px solid #0f172a;
+      box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.45);
+      cursor: pointer;
+    }
+
+    #seekScrubber::-moz-range-thumb {
+      width: 24px;
+      height: 24px;
+      border-radius: 9999px;
+      background: #38bdf8;
+      border: 3px solid #0f172a;
+      box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.45);
+      cursor: pointer;
+    }
+
+    .reader-paragraph {
+      touch-action: manipulation;
+    }
+
+    #dockDrawer {
+      transition: max-height 0.25s ease, opacity 0.2s ease;
+    }
+
+    .safe-bottom-dock {
+      padding-bottom: calc(0.65rem + env(safe-area-inset-bottom));
+    }
+  </style>
+</head>
+<body class="min-h-screen bg-slate-950 text-slate-100 font-sans antialiased selection:bg-sky-500/30 selection:text-sky-200">
+
+  <div class="mx-auto flex min-h-screen max-w-4xl flex-col px-3 pt-4 pb-64 sm:px-6 sm:pt-6 sm:pb-60">
+
+    <!-- Encabezado superior compacto -->
+    <header class="mb-4 rounded-2xl border border-slate-800 bg-slate-900/90 p-3.5 shadow-lg backdrop-blur sm:p-4">
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <div class="min-w-0 flex-1">
+          <div class="flex items-center gap-2">
+            <span class="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-sky-500/15 text-sky-400">
+              <svg class="h-4 w-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M11 5L6 9H2v6h4l5 4V5z" />
+                <path stroke-linecap="round" stroke-linejoin="round" d="M15.54 8.46a5 5 0 010 7.07M19.07 4.93a10 10 0 010 14.14" />
+              </svg>
+            </span>
+            <h1 class="truncate text-base font-bold tracking-tight text-white sm:text-xl">VozLector Móvil</h1>
+          </div>
+          <p id="docTitleLabel" class="mt-1 truncate text-xs font-medium text-sky-300 sm:text-sm">
+            Cargando demo...
+          </p>
+        </div>
+
+        <div class="flex shrink-0 items-center gap-2">
+          <button
+            id="installAppBtn"
+            type="button"
+            class="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl border border-emerald-500/40 bg-emerald-500/15 px-3 py-2 text-xs font-semibold text-emerald-300 transition hover:bg-emerald-500/25 active:scale-[0.99] sm:text-sm"
+            title="Instalar en la pantalla de inicio como app"
+          >
+            <svg class="h-4 w-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M4 16v2a2 2 0 002 2h12a2 2 0 002-2v-2M7 10l5 5 5-5M12 15V3" />
+            </svg>
+            <span>Instalar App</span>
+          </button>
+
+          <button
+            id="toggleSourceBtn"
+            type="button"
+            class="inline-flex min-h-[42px] items-center gap-2 rounded-xl border border-slate-700 bg-slate-800 px-3.5 py-2 text-xs font-semibold text-slate-100 transition hover:bg-slate-700 active:scale-[0.99] sm:text-sm"
+          >
+            <svg class="h-4 w-4 text-sky-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M12 4v16m8-8H4" />
+            </svg>
+            <span>Cargar / Texto</span>
+          </button>
+        </div>
+      </div>
+
+      <div
+        id="statusBanner"
+        role="status"
+        class="mt-3 hidden rounded-xl border border-sky-500/30 bg-sky-500/10 px-3.5 py-2.5 text-xs leading-relaxed text-sky-100 sm:text-sm"
+      ></div>
+    </header>
+
+    <!-- Modal guía rápida para instalar como ícono de App (iPhone / iPad y Android) -->
+    <div
+      id="installModal"
+      class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-950/80 p-4 backdrop-blur-sm"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="installModalTitle"
+    >
+      <div class="max-h-[85vh] w-full max-w-md overflow-y-auto rounded-2xl border border-slate-700 bg-slate-900 p-5 shadow-2xl">
+        <div class="flex items-start justify-between gap-3">
+          <div class="flex items-center gap-3">
+            <div class="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-sky-400 to-blue-600 text-slate-950 shadow-lg">
+              <svg class="h-6 w-6" fill="none" stroke="currentColor" stroke-width="2.4" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M11 5L6 9H2v6h4l5 4V5z" />
+                <path stroke-linecap="round" stroke-linejoin="round" d="M15.54 8.46a5 5 0 010 7.07M19.07 4.93a10 10 0 010 14.14" />
+              </svg>
+            </div>
+            <div>
+              <h2 id="installModalTitle" class="text-base font-bold text-white">Instalar VozLector en tu cel</h2>
+              <p class="text-xs text-slate-400">Tendrá su propio ícono y abrirá en pantalla completa.</p>
+            </div>
+          </div>
+          <button
+            id="closeInstallModalBtn"
+            type="button"
+            class="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white"
+            aria-label="Cerrar"
+          >
+            ✕
+          </button>
+        </div>
+
+        <div id="nativeInstallSection" class="mt-4 hidden">
+          <button
+            id="triggerNativeInstallBtn"
+            type="button"
+            class="w-full rounded-xl bg-emerald-500 px-4 py-3 text-sm font-bold text-slate-950 shadow-lg shadow-emerald-500/20 transition hover:bg-emerald-400"
+          >
+            Instalar ahora en el teléfono
+          </button>
+        </div>
+
+        <div class="mt-4 space-y-3 rounded-xl border border-slate-800 bg-slate-950/80 p-3.5 text-xs leading-relaxed text-slate-300">
+          <div>
+            <p class="font-semibold text-sky-300">En iPhone / iPad (Safari):</p>
+            <ol class="mt-1 list-decimal space-y-1 pl-4">
+              <li>Abre esta página directamente en <strong>Safari</strong> (en iOS solo Safari permite crear íconos de pantalla completa).</li>
+              <li>Toca el botón <strong>Compartir</strong> (cuadro con flecha hacia arriba) en la barra inferior o superior.</li>
+              <li>Desliza hacia abajo y toca <strong>"Agregar a inicio"</strong> (<em>Add to Home Screen</em>).</li>
+              <li>Toca <strong>Agregar</strong> arriba a la derecha: aparecerá el ícono <strong>VozLector</strong> en tu pantalla de inicio.</li>
+            </ol>
+          </div>
+
+          <div class="border-t border-slate-800 pt-2.5">
+            <p class="font-semibold text-emerald-300">En Android (Google Chrome):</p>
+            <ol class="mt-1 list-decimal space-y-1 pl-4">
+              <li>Abre la página en <strong>Google Chrome</strong> (si estás en un chat, toca <strong>⋮</strong> &gt; <strong>"Abrir en Chrome"</strong>).</li>
+              <li>Toca los <strong>3 puntos (⋮)</strong> y selecciona <strong>"Agregar a la pantalla principal"</strong> o <strong>"Instalar aplicación"</strong>.</li>
+            </ol>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Panel de carga de archivos (PDF / EPUB) y pegado de texto / demo -->
+    <section
+      id="sourcePanel"
+      class="mb-4 rounded-2xl border border-slate-800 bg-slate-900 p-4 shadow-lg"
+    >
+      <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+        <label
+          for="pdfFileInput"
+          class="flex min-h-[72px] cursor-pointer flex-col justify-center rounded-xl border border-dashed border-slate-700 bg-slate-950/60 p-3.5 transition hover:border-sky-400 hover:bg-slate-900"
+        >
+          <div class="flex items-center gap-2.5">
+            <span class="rounded-lg bg-rose-500/15 px-2 py-1 text-xs font-bold text-rose-300">PDF</span>
+            <span class="text-sm font-semibold text-white">Subir archivo .pdf</span>
+          </div>
+          <span class="mt-1 text-xs text-slate-400">Extrae texto página por página en tu dispositivo.</span>
+          <input id="pdfFileInput" type="file" accept=".pdf,application/pdf" class="sr-only" />
+        </label>
+
+        <label
+          for="epubFileInput"
+          class="flex min-h-[72px] cursor-pointer flex-col justify-center rounded-xl border border-dashed border-slate-700 bg-slate-950/60 p-3.5 transition hover:border-sky-400 hover:bg-slate-900"
+        >
+          <div class="flex items-center gap-2.5">
+            <span class="rounded-lg bg-emerald-500/15 px-2 py-1 text-xs font-bold text-emerald-300">EPUB</span>
+            <span class="text-sm font-semibold text-white">Subir libro .epub</span>
+          </div>
+          <span class="mt-1 text-xs text-slate-400">Lee capítulos y párrafos de libros electrónicos.</span>
+          <input id="epubFileInput" type="file" accept=".epub,application/epub+zip" class="sr-only" />
+        </label>
+      </div>
+
+      <div class="mt-4 border-t border-slate-800 pt-4">
+        <div class="mb-2 flex flex-wrap items-center justify-between gap-2">
+          <label for="pasteTextArea" class="text-xs font-semibold uppercase tracking-wider text-slate-400">
+            Pegar texto o probar demo rápida
+          </label>
+          <div class="flex flex-wrap gap-2">
+            <button
+              id="loadDemoEsBtn"
+              type="button"
+              class="min-h-[38px] rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 transition hover:bg-slate-700"
+            >
+              Demo Español
+            </button>
+            <button
+              id="loadDemoEnBtn"
+              type="button"
+              class="min-h-[38px] rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 transition hover:bg-slate-700"
+            >
+              Demo English
+            </button>
+          </div>
+        </div>
+
+        <textarea
+          id="pasteTextArea"
+          rows="4"
+          placeholder="Pega aquí cualquier artículo, apunte o texto en español o inglés..."
+          class="w-full rounded-xl border border-slate-700 bg-slate-950 p-3 text-sm leading-relaxed text-slate-100 placeholder-slate-500 focus:border-sky-400 focus:outline-none"
+        ></textarea>
+
+        <div class="mt-2.5 flex flex-wrap items-center justify-between gap-2">
+          <input
+            id="customTitleInput"
+            type="text"
+            placeholder="Título del texto (opcional)"
+            class="min-h-[42px] flex-1 rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 placeholder-slate-500 focus:border-sky-400 focus:outline-none"
+          />
+          <button
+            id="loadPastedTextBtn"
+            type="button"
+            class="min-h-[42px] rounded-xl bg-sky-500 px-4 py-2 text-sm font-semibold text-slate-950 transition hover:bg-sky-400 active:scale-[0.99]"
+          >
+            Leer texto pegado
+          </button>
+        </div>
+      </div>
+
+      <div class="mt-4 rounded-xl border border-amber-500/25 bg-amber-500/10 p-3 text-xs leading-relaxed text-amber-200">
+        <strong class="font-semibold text-amber-300">Nota para iPhone / iPad y Android:</strong>
+        En iPhone asegúrate de quitar el botón lateral de <strong>Silencio</strong> para escuchar el audio web. Si un PDF está escaneado (solo imágenes), pega el texto arriba. Las <strong>Voces Naturales IA</strong> permiten seguir escuchando con la pantalla bloqueada.
+      </div>
+    </section>
+
+    <!-- Área principal de lectura con párrafos interactivos -->
+    <main class="flex-1 rounded-2xl border border-slate-800 bg-slate-900/80 p-4 shadow-lg sm:p-6">
+      <div class="mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-3">
+        <h2 class="text-sm font-semibold text-slate-200">
+          Contenido del documento
+        </h2>
+        <div class="flex items-center gap-2">
+          <button
+            id="fontDecreaseBtn"
+            type="button"
+            class="min-h-[34px] rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1 text-xs font-bold text-slate-100 transition hover:bg-slate-700"
+            aria-label="Reducir tamaño de letra"
+          >
+            A-
+          </button>
+          <span id="fontSizeLabel" class="min-w-[38px] text-center text-xs font-semibold tabular-nums text-slate-300">
+            18px
+          </span>
+          <button
+            id="fontIncreaseBtn"
+            type="button"
+            class="min-h-[34px] rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1 text-xs font-bold text-slate-100 transition hover:bg-slate-700"
+            aria-label="Aumentar tamaño de letra"
+          >
+            A+
+          </button>
+        </div>
+      </div>
+
+      <div
+        id="readerContainer"
+        class="space-y-3 leading-relaxed text-slate-200"
+        style="font-size: 18px;"
+      ></div>
+    </main>
+
+    <footer class="mt-5 text-center text-xs text-slate-500">
+      VozLector · Compatible con iPhone, iPad y Android.
+    </footer>
+  </div>
+
+  <!-- ======================================================================= -->
+  <!-- DOCK INFERIOR FIJO: BARRA DE AVANCE, REPRODUCCIÓN Y AJUSTES EN VIVO     -->
+  <!-- ======================================================================= -->
+  <section
+    aria-label="Panel flotante de control de lectura"
+    class="safe-bottom-dock fixed inset-x-0 bottom-0 z-40 border-t border-slate-700/90 bg-slate-900/95 shadow-[0_-10px_30px_rgba(0,0,0,0.65)] backdrop-blur-md"
+  >
+    <div class="mx-auto max-w-4xl px-3 pt-2.5 sm:px-6 sm:pt-3">
+
+      <!-- Vista previa en tiempo real al arrastrar la barra de avance -->
+      <div
+        id="seekPreviewBox"
+        class="mb-2 hidden rounded-lg border border-sky-500/40 bg-slate-950/95 px-3 py-1.5 text-xs text-sky-100 shadow-lg"
+      >
+        <div class="flex items-center justify-between font-semibold text-sky-300">
+          <span id="seekPreviewMeta">0% • Párrafo 1 / 1</span>
+          <span class="text-[11px] font-normal text-sky-200/80">Suelta para ir aquí</span>
+        </div>
+        <p id="seekPreviewSnippet" class="mt-0.5 line-clamp-1 text-slate-200"></p>
+      </div>
+
+      <!-- Fila 1: Barra de avance / ubicación siempre a la mano -->
+      <div class="mb-2">
+        <div class="mb-1 flex items-center justify-between text-[11px] sm:text-xs">
+          <span id="progressTextLabel" class="font-semibold tabular-nums text-sky-300">
+            0% · Párrafo 0/0
+          </span>
+          <div class="flex items-center gap-1.5">
+            <button id="jumpStartBtn" type="button" class="rounded bg-slate-800 px-2 py-0.5 text-[11px] font-medium text-slate-300 hover:bg-slate-700">Inicio</button>
+            <button id="jumpBack5Btn" type="button" class="rounded bg-slate-800 px-2 py-0.5 text-[11px] font-medium text-slate-300 hover:bg-slate-700">-5</button>
+            <button id="jumpForward5Btn" type="button" class="rounded bg-slate-800 px-2 py-0.5 text-[11px] font-medium text-slate-300 hover:bg-slate-700">+5</button>
+            <button id="jumpEndBtn" type="button" class="rounded bg-slate-800 px-2 py-0.5 text-[11px] font-medium text-slate-300 hover:bg-slate-700">Final</button>
+          </div>
+        </div>
+        <label for="seekScrubber" class="sr-only">Ubicación en el texto</label>
+        <input
+          id="seekScrubber"
+          type="range"
+          min="0"
+          max="0"
+          step="1"
+          value="0"
+          class="w-full cursor-pointer"
+        />
+      </div>
+
+      <!-- Fila 2: Controles principales de reproducción + botón rápido de velocidad y ajustes -->
+      <div class="flex items-center justify-between gap-1.5 sm:gap-2.5">
+        <button
+          id="prevBtn"
+          type="button"
+          class="inline-flex min-h-[44px] items-center justify-center rounded-xl border border-slate-700 bg-slate-800 px-2.5 py-2 text-xs font-semibold text-slate-100 transition hover:bg-slate-700 active:scale-[0.98] sm:px-3.5"
+          title="Párrafo anterior"
+          aria-label="Párrafo anterior"
+        >
+          <svg class="h-4 w-4" fill="none" stroke="currentColor" stroke-width="2.3" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M15 19l-7-7 7-7" />
+          </svg>
+        </button>
+
+        <button
+          id="playBtn"
+          type="button"
+          class="inline-flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-xl bg-sky-500 px-3 py-2 text-xs font-bold text-slate-950 shadow-md shadow-sky-500/20 transition hover:bg-sky-400 active:scale-[0.98] sm:text-sm"
+        >
+          <svg class="h-4 w-4" fill="currentColor" viewBox="0 0 24 24">
+            <path d="M8 5v14l11-7z" />
+          </svg>
+          <span>Leer</span>
+        </button>
+
+        <button
+          id="pauseResumeBtn"
+          type="button"
+          class="inline-flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800 px-3 py-2 text-xs font-semibold text-amber-300 transition hover:bg-slate-700 active:scale-[0.98] sm:text-sm"
+        >
+          <svg id="pauseIcon" class="h-4 w-4" fill="currentColor" viewBox="0 0 24 24">
+            <path d="M6 5h4v14H6zm8 0h4v14h-4z" />
+          </svg>
+          <span id="pauseResumeText">Pausar</span>
+        </button>
+
+        <button
+          id="stopBtn"
+          type="button"
+          class="inline-flex min-h-[44px] items-center justify-center rounded-xl border border-rose-500/30 bg-rose-500/10 px-2.5 py-2 text-xs font-semibold text-rose-200 transition hover:bg-rose-500/20 active:scale-[0.98] sm:px-3"
+          title="Detener"
+          aria-label="Detener"
+        >
+          <svg class="h-4 w-4" fill="currentColor" viewBox="0 0 24 24">
+            <rect x="6" y="6" width="12" height="12" rx="1.5" />
+          </svg>
+        </button>
+
+        <button
+          id="nextBtn"
+          type="button"
+          class="inline-flex min-h-[44px] items-center justify-center rounded-xl border border-slate-700 bg-slate-800 px-2.5 py-2 text-xs font-semibold text-slate-100 transition hover:bg-slate-700 active:scale-[0.98] sm:px-3.5"
+          title="Siguiente párrafo"
+          aria-label="Siguiente párrafo"
+        >
+          <svg class="h-4 w-4" fill="none" stroke="currentColor" stroke-width="2.3" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7" />
+          </svg>
+        </button>
+
+        <button
+          id="quickRateCycleBtn"
+          type="button"
+          class="inline-flex min-h-[44px] min-w-[54px] items-center justify-center rounded-xl border border-sky-500/40 bg-sky-500/15 px-2 py-2 text-xs font-bold tabular-nums text-sky-300 transition hover:bg-sky-500/25 active:scale-[0.98]"
+          title="Cambiar velocidad rápidamente"
+        >
+          1.0x
+        </button>
+
+        <button
+          id="toggleDockSettingsBtn"
+          type="button"
+          aria-expanded="false"
+          class="inline-flex min-h-[44px] items-center justify-center gap-1 rounded-xl border border-slate-600 bg-slate-800 px-2.5 py-2 text-xs font-semibold text-white transition hover:bg-slate-700 active:scale-[0.98]"
+          title="Voz, velocidad, volumen y tono"
+        >
+          <svg class="h-4 w-4 text-sky-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M12 6V4m0 2a2 2 0 100 4m0-4a2 2 0 110 4m-6 8a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4m6 6v10m6-2a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4" />
+          </svg>
+          <span class="hidden sm:inline">Voz y Audio</span>
+        </button>
+      </div>
+
+      <!-- Cajón desplegable de Voz, Velocidad, Volumen y Tono -->
+      <div
+        id="dockDrawer"
+        class="mt-2.5 hidden max-h-[55vh] overflow-y-auto rounded-xl border border-slate-800 bg-slate-950/95 p-3 shadow-inner"
+      >
+        <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <div>
+            <label for="languageSelect" class="mb-1 block text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+              Idioma / Acento
+            </label>
+            <select
+              id="languageSelect"
+              class="min-h-[40px] w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs font-medium text-white focus:border-sky-400 focus:outline-none sm:text-sm"
+            >
+              <option value="es-latam">Español Latino / Neutro (sin España)</option>
+              <option value="es-all">Español (Todas las regiones)</option>
+              <option value="en">English (US / UK / Neutral)</option>
+            </select>
+          </div>
+
+          <div>
+            <label for="voiceSelect" class="mb-1 block text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+              Tipo de Voz (Natural IA y Sistema)
+            </label>
+            <select
+              id="voiceSelect"
+              class="min-h-[40px] w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs font-medium text-white focus:border-sky-400 focus:outline-none sm:text-sm"
+            >
+              <option value="">Cargando voces...</option>
+            </select>
+          </div>
+        </div>
+
+        <!-- Velocidad en vivo -->
+        <div class="mt-3 border-t border-slate-800 pt-2.5">
+          <div class="flex items-center justify-between">
+            <label for="rateSlider" class="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+              Velocidad
+            </label>
+            <span id="rateValueLabel" class="rounded bg-sky-500/15 px-2 py-0.5 text-xs font-bold tabular-nums text-sky-300">
+              1.0x
+            </span>
+          </div>
+          <input
+            id="rateSlider"
+            type="range"
+            min="0.5"
+            max="2.5"
+            step="0.1"
+            value="1.0"
+            class="mt-1.5 h-2.5 w-full cursor-pointer rounded-lg bg-slate-800"
+          />
+          <div class="mt-2 flex gap-1.5">
+            <button type="button" data-rate="0.8" class="rate-preset min-h-[34px] flex-1 rounded-lg border border-slate-700 bg-slate-800 text-xs font-semibold text-slate-200">0.8x</button>
+            <button type="button" data-rate="1.0" class="rate-preset min-h-[34px] flex-1 rounded-lg border border-sky-400 bg-sky-500/20 text-xs font-semibold text-sky-200">1.0x</button>
+            <button type="button" data-rate="1.25" class="rate-preset min-h-[34px] flex-1 rounded-lg border border-slate-700 bg-slate-800 text-xs font-semibold text-slate-200">1.25x</button>
+            <button type="button" data-rate="1.5" class="rate-preset min-h-[34px] flex-1 rounded-lg border border-slate-700 bg-slate-800 text-xs font-semibold text-slate-200">1.5x</button>
+            <button type="button" data-rate="2.0" class="rate-preset min-h-[34px] flex-1 rounded-lg border border-slate-700 bg-slate-800 text-xs font-semibold text-slate-200">2.0x</button>
+          </div>
+        </div>
+
+        <!-- Volumen y Tono en vivo -->
+        <div class="mt-3 grid grid-cols-2 gap-3 border-t border-slate-800 pt-2.5">
+          <div>
+            <div class="flex items-center justify-between text-[11px]">
+              <label for="volumeSlider" class="font-semibold uppercase tracking-wider text-slate-400">Volumen</label>
+              <span id="volumeValueLabel" class="font-semibold tabular-nums text-slate-200">100%</span>
+            </div>
+            <input
+              id="volumeSlider"
+              type="range"
+              min="0.1"
+              max="1.0"
+              step="0.1"
+              value="1.0"
+              class="mt-1.5 h-2.5 w-full cursor-pointer rounded-lg bg-slate-800"
+            />
+          </div>
+
+          <div>
+            <div class="flex items-center justify-between text-[11px]">
+              <label for="pitchSlider" class="font-semibold uppercase tracking-wider text-slate-400">Tono</label>
+              <span id="pitchValueLabel" class="font-semibold tabular-nums text-slate-200">1.0</span>
+            </div>
+            <input
+              id="pitchSlider"
+              type="range"
+              min="0.6"
+              max="1.5"
+              step="0.1"
+              value="1.0"
+              class="mt-1.5 h-2.5 w-full cursor-pointer rounded-lg bg-slate-800"
+            />
+          </div>
+        </div>
+      </div>
+
+    </div>
+  </section>
+
+  <script>
+    (function () {
+      'use strict';
+
+      // =========================================================================
+      // 1. CONFIGURACIÓN DE LIBRERÍAS EXTERNAS Y CLAVES DE PERSISTENCIA LOCAL
+      // =========================================================================
+      const STORAGE_KEYS = {
+        SETTINGS: 'vozlector_settings_v2',
+        POSITIONS: 'vozlector_positions_v1',
+      };
+
+      const IS_APPLE_DEVICE =
+        /iPad|iPhone|iPod/.test(navigator.userAgent) ||
+        (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+
+      const IS_DESKTOP_DEVICE = !/Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(
+        navigator.userAgent
+      ) && !IS_APPLE_DEVICE;
+
+      if (window.pdfjsLib) {
+// ... existing code ... -->
+        filteredLocal.sort((a, b) => {
+          const aNatural = /natural|neural|online|premium|enhanced|siri|paulina|juan|samantha|google|dalia|jorge|sabina|raul/i.test(a.name) ? 0 : 1;
+          const bNatural = /natural|neural|online|premium|enhanced|siri|paulina|juan|samantha|google|dalia|jorge|sabina|raul/i.test(b.name) ? 0 : 1;
+          if (aNatural !== bNatural) return aNatural - bNatural;
+          return a.name.localeCompare(b.name);
+        });
+
+        if (filteredLocal.length === 0 && isSpeechSupported()) {
+          const fallbackOpt = document.createElement('option');
+          fallbackOpt.value = 'local:default';
+          fallbackOpt.textContent = langMode.startsWith('es')
+            ? 'Voz predeterminada del dispositivo (Español)'
+            : 'Voz predeterminada del dispositivo (English)';
+          localGroup.appendChild(fallbackOpt);
+        } else {
+          for (const voice of filteredLocal) {
+            const opt = document.createElement('option');
+            opt.value = `local:${voice.voiceURI}`;
+            const tag = /natural|neural|online|premium|enhanced|siri|google|dalia|sabina/i.test(voice.name) ? ' · Natural' : '';
+            opt.textContent = `${voice.name} (${voice.lang})${tag}`;
+            localGroup.appendChild(opt);
+          }
+        }
+
+        if (localGroup.children.length > 0) {
+          els.voiceSelect.appendChild(localGroup);
+        }
+
+        const availableValues = Array.from(els.voiceSelect.options).map((o) => o.value);
+        if (previousVoice && availableValues.includes(previousVoice)) {
+          els.voiceSelect.value = previousVoice;
+        } else {
+          els.voiceSelect.value = AI_NATURAL_VOICES[0].id;
+          state.settings.voiceURI = AI_NATURAL_VOICES[0].id;
+        }
+      }
+
+      function pickBestLocalVoice(langMode) {
+        if (!state.voices || state.voices.length === 0) return null;
+        const targetPrefix = langMode === 'en' ? 'en' : 'es';
+        const candidates = state.voices.filter((v) => (v.lang || '').toLowerCase().startsWith(targetPrefix));
+        if (candidates.length === 0) return null;
+
+        // Priorizar voces neuronales / naturales (Edge Online Natural, Google, Apple Siri/Paulina, Microsoft Dalia/Sabina)
+        const naturalMatch = candidates.find((v) =>
+          /natural|neural|online|google|dalia|sabina|paulina|siri|aria|jenny|guy/i.test(v.name)
+        );
+        if (naturalMatch) return naturalMatch;
+
+        // Evitar la voz robótica clásica de Windows si hay otra opción latina/US
+        const nonRobotic = candidates.find(
+          (v) => !/helena|pablo|zira|david/i.test(v.name)
+        );
+        return nonRobotic || candidates[0];
+      }
+
+      async function speakParagraphAt(index) {
+// ... existing code ... -->
+        const utterance = new SpeechSynthesisUtterance(textToSpeak);
+        const rawLocalUri = selectedUri.startsWith('local:') ? selectedUri.replace('local:', '') : '';
+        let chosenVoice = state.voices.find((v) => v.voiceURI === rawLocalUri);
+
+        if (!chosenVoice) {
+          chosenVoice = pickBestLocalVoice(state.settings.language);
+        }
+
+        if (chosenVoice) {
+          utterance.voice = chosenVoice;
+          utterance.lang = chosenVoice.lang;
+        } else {
+          utterance.lang = state.settings.language === 'en' ? 'en-US' : 'es-MX';
+        }
+
+        utterance.rate = state.settings.rate;
+// ... existing code ... -->
+```
